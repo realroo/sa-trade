@@ -1,0 +1,35 @@
+@import "tailwindcss";
+
+@layer utilities {
+  /* Scrollbar aesthetics */
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: #374151;
+    border-radius: 2px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    background: #4b5563;
+  }
+}
+
+/* Global design adjustment: reduce the size of all standard interactive buttons across the app for a more compact, elite quantitative interface */
+button:not([class*="w-full"]):not([class*="h-full"]):not([class*="rounded-full"]):not([class*="h-12"]):not([class*="p-0"]) {
+  padding-top: 0.25rem !important;
+  padding-bottom: 0.25rem !important;
+  padding-left: 0.625rem !important;
+  padding-right: 0.625rem !important;
+  font-size: 0.75rem !important; /* text-xs */
+  line-height: 1rem !important;
+}
+
+/* Ensure micro alignment for nested elements inside compact buttons */
+button:not([class*="w-full"]):not([class*="h-full"]):not([class*="rounded-full"]):not([class*="h-12"]) svg {
+  width: 0.875rem !important; /* 14px */
+  height: 0.875rem !important; /* 14px */
+}

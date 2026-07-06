@@ -1,0 +1,8 @@
+{
+  "name": "Roo Trades",
+  "description": "An advanced AI-powered quant analytics and interactive charting dashboard for stocks, crypto, and commodities with high-accuracy predictive signals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
