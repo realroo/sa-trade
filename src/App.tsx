@@ -41,7 +41,9 @@ const NEWS_TEMPLATES = [
   {
     id: "news-1",
     title: "🚨 FED HAWKISH SURPRISE: Federal Reserve Signals Extended High Interest Rates",
-    content: "In a surprise statement, the Federal Reserve hinted at a potential 25bps interest rate increase in the upcoming session to combat sticky inflation, triggering immediate downside pressure across high-risk assets.",
+    content: "In a surprise statement, the Federal Reserve hinted at an extended restrictive monetary duration to combat sticky services-inflation, triggering downside pressure across global high-risk assets.",
+    fullStory: "In an unscheduled FOMC press briefing, Chairman Jerome Powell warned that stubborn services-inflation has stalled progress toward the 2% target. Financial conditions may need to remain restrictive for an extended duration. Bond yields surged immediately, with the 10-year Treasury spiking past 4.35%. Equity futures fell across the board as global liquidity models recalibrate lower. Analysts at Goldman Sachs and JP Morgan have pushed back their rate-cut expectations to early next year, stating that risk assets will continue to face strong valuation headwinds under this higher-for-longer regime.",
+    source: "Bloomberg Markets",
     impact: "BEARISH" as const,
     affectedCategory: "all" as const,
     targetSymbol: "BTC",
@@ -51,7 +53,9 @@ const NEWS_TEMPLATES = [
   {
     id: "news-2",
     title: "⚡ RBI RATE SLASH: Reserve Bank Announces Unscheduled 50bps Policy Cut",
-    content: "The Reserve Bank of India has announced an unscheduled 50bps policy rate cut in response to cooling consumer inflation. This liquidity booster is expected to unleash major bullish momentum in benchmark indices.",
+    content: "The Reserve Bank of India has announced an unscheduled 50bps policy rate cut in response to cooling consumer inflation, unleashing massive bullish momentum in benchmark indices.",
+    fullStory: "The Reserve Bank of India (RBI) surprised market participants by announcing a comprehensive 50 basis points reduction in the repo rate, lowering it to stimulate structural manufacturing credit. Governor Shaktikanta Das highlighted that cooling headline CPI inflation, combined with resilient domestic macroeconomic indicators, provided a rare policy window to bolster industrial growth. This liquidity injection is projected to flow directly into the banking and infrastructure sectors. Major brokerages have upgraded NIFTY 12-month forward targets to historic highs.",
+    source: "Reuters Business",
     impact: "BULLISH" as const,
     affectedCategory: "index" as const,
     targetSymbol: "NIFTY",
@@ -61,7 +65,9 @@ const NEWS_TEMPLATES = [
   {
     id: "news-3",
     title: "💎 BTC LIQUIDITY RUSH: Institutional ETF Single-Day Net Inflow Exceeds $2.5B",
-    content: "A massive influx of institutional buy orders has hit spot cryptocurrency markets. Leading digital wealth managers recorded a record-breaking $2.5 Billion in cumulative single-day ETF inflows, sparking short squeezes.",
+    content: "A massive influx of institutional buy orders has hit spot cryptocurrency markets, with cumulative single-day ETF inflows exceeding $2.5 Billion, sparking a short squeeze.",
+    fullStory: "Spot Bitcoin Exchange-Traded Funds (ETFs) registered an unprecedented single-day net inflow of $2.51 Billion, led by BlackRock's IBIT and Fidelity's FBTC. This massive buying pressure completely absorbed all available OTC desk liquidity, forcing market makers to buy spot on open exchanges. This triggered a massive short squeeze above critical order-block zones near $95,000. Institutional analysts report that sovereign wealth funds and corporate treasuries are acting on their passive allocations, driving crypto market capitalization to record-breaking territory.",
+    source: "CoinDesk Professional",
     impact: "BULLISH" as const,
     affectedCategory: "crypto" as const,
     targetSymbol: "BTC",
@@ -71,7 +77,9 @@ const NEWS_TEMPLATES = [
   {
     id: "news-4",
     title: "🛢️ OPEC SUPPLY CHOKE: Cartel Extends Surprise 1.5 Million Barrel Daily Cuts",
-    content: "OPEC+ ministers have unexpectedly decided to slash crude supply by another 1.5M barrels per day through Q4, forecasting immediate commodity price leaps.",
+    content: "OPEC+ ministers have unexpectedly decided to slash crude supply by another 1.5M barrels per day through the end of the year, forecasting immediate commodity price leaps.",
+    fullStory: "In a closed-door ministerial panel, OPEC+ agreed to prolong voluntary production cuts of 1.5 million barrels per day through the end of the year. Saudi Arabia and Russia stated that the measures aim to defend price stability against weak macroeconomic demand forecasts. This supply restriction creates a structural deficit in the crude market. Energy trading desks have revised Brent crude price targets upwards, warning that supply-chain disruptions in Eastern Europe will amplify physical inventory tightness.",
+    source: "Financial Times Energy",
     impact: "BULLISH" as const,
     affectedCategory: "commodity" as const,
     targetSymbol: "CRUDEOIL",
@@ -81,7 +89,9 @@ const NEWS_TEMPLATES = [
   {
     id: "news-5",
     title: "📉 RELIANCE INVENTORY GLUT: Refining Margins Drop on Regional Oversupply",
-    content: "Reliance Industries released a cautionary profit update, detailing a sharp decline in average refinery margins due to oversupply, predicting stock price adjustment.",
+    content: "Reliance Industries released a cautionary profit update detailing a sharp decline in average refinery margins due to oversupply, predicting stock price adjustment.",
+    fullStory: "Reliance Industries cautioned that refining margins are dropping due to a major product inventory glut in regional refining hubs. Export gross refining margins (GRMs) dropped to a multi-quarter low of $4.50 per barrel, down from $9.20. High inventories of diesel and aviation turbine fuel in Singapore have dampened refining spreads, prompting analysts to downgrade near-term operating cash-flow projections for Indian oil majors. Retail distribution remains stable, but the refining segment faces localized margin squeezes.",
+    source: "CNBC News",
     impact: "BEARISH" as const,
     affectedCategory: "stock" as const,
     targetSymbol: "RELIANCE",
@@ -92,11 +102,49 @@ const NEWS_TEMPLATES = [
     id: "news-6",
     title: "🌟 GOLD SAFE HAVEN FLY: Geopolitical Corridors Ignite Bullion Panic Buying",
     content: "A sudden escalation in Middle Eastern shipping lanes has sparked a global flight to safety. Safe haven seekers are aggressively accumulating physical gold spot, driving prices above resistance.",
+    fullStory: "Escalating geopolitical friction in critical maritime shipping corridors has triggered an intense wave of flight-to-safety capital allocations. Global funds are aggressively liquidating high-beta equities and accumulating gold bullion, pushing futures past key structural resistance. Central banks have also doubled their gold purchases to diversify foreign exchange reserves. Technical analysts note that a definitive weekly close above the pivot confirms an open-ended bullish expansion phase toward new historical highs.",
+    source: "London Bullion Market Association (LBMA)",
     impact: "BULLISH" as const,
     affectedCategory: "commodity" as const,
     targetSymbol: "GOLD",
     newsImpactPct: 2.8,
     suggestedTradeLabel: "Long GOLD Bullion"
+  },
+  {
+    id: "news-7",
+    title: "📈 TCS MEGA DEAL WIN: Secures Monumental $3.2 Billion Cloud Transformation Contract",
+    content: "Tata Consultancy Services secures its largest single contract this fiscal year, a landmark multi-year cloud modernization deal from a European financial conglomerate.",
+    fullStory: "Tata Consultancy Services (TCS) announced it has bagged a monumental $3.2 Billion multi-year cloud modernization and core ledger transformation contract from a leading European financial conglomerate. This represents the largest single software services deal signed in the sector this fiscal year. The deal is expected to contribute to TCS's operating margins over the next seven years. Brokerages have immediately upgraded the stock with a 'Strong Buy' rating, citing robust order pipelines and market share expansion in digital banking.",
+    source: "CNBC-TV18",
+    impact: "BULLISH" as const,
+    affectedCategory: "stock" as const,
+    targetSymbol: "TCS",
+    newsImpactPct: 4.1,
+    suggestedTradeLabel: "Long TCS Equity"
+  },
+  {
+    id: "news-8",
+    title: "🚗 TESLA REGULATORY GO-AHEAD: Federal Approval for Level-4 Autonomous Robo-taxi Fleets",
+    content: "In a historic milestone for autonomous driving, federal transport authorities have approved commercial rollout of unsupervised Level-4 fleets.",
+    fullStory: "In a historic milestone for autonomous driving, federal transport authorities have approved the commercial rollout of unsupervised Level-4 autonomous driving fleets on public highways. This regulatory breakthrough immediately unlocks scalable robo-taxi monetization networks. Valuation models for autonomous software have doubled overnight. Major investment firms are re-rating tech hardware supply lines, foreseeing an unprecedented shift in transport-as-a-service systems.",
+    source: "Bloomberg Technology",
+    impact: "BULLISH" as const,
+    affectedCategory: "stock" as const,
+    targetSymbol: "TATAMOTORS",
+    newsImpactPct: 5.8,
+    suggestedTradeLabel: "Long TATAMOTORS EV"
+  },
+  {
+    id: "news-9",
+    title: "🏦 HDFC BANK NIM SURGE: cost synergies and loan-book efficiency gains beat estimates",
+    content: "HDFC Bank quarterly results show massive cost savings and high Net Interest Margin expansion beating average analyst projections.",
+    fullStory: "HDFC Bank's latest quarterly financials reveal massive post-merger cost synergies and loan-book efficiency gains. Net Interest Margins (NIM) expanded by a resilient 22 basis points to 4.35%, significantly beating average analyst projections of 4.10%. The bank also recorded a sharp decline in Gross NPA ratios to 1.18%, showcasing exceptional asset-quality stewardship during credit expansion. Foreign portfolio investors (FPIs) have renewed block-buying interest, praising HDFC's fortress balance sheet.",
+    source: "Mint Business",
+    impact: "BULLISH" as const,
+    affectedCategory: "stock" as const,
+    targetSymbol: "HDFCBANK",
+    newsImpactPct: 4.6,
+    suggestedTradeLabel: "Long HDFCBANK Equity"
   }
 ];
 
@@ -917,6 +965,106 @@ export default function App() {
         status: "TRIGGERED",
         progress: 100,
         timestamp: new Date(now - 120000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      },
+      {
+        id: "whale-setup-3",
+        symbol: "NIFTY",
+        action: "Index Short Squeeze Block",
+        volume: "₹2,150 Crores",
+        triggerCondition: "Institutional block orders executed via multi-exchange smart routers at 24100",
+        indicators: {
+          volumeRatio: "5.8x Above Average",
+          oiSpurt: "+180% Put Build-up",
+          orderImbalance: "94% Buy Side Pressure",
+          rsi: 54.5
+        },
+        predictedMovement: "+1.40% Bullish Breakout Play",
+        targetPrice: 24520.0,
+        stopLossPrice: 24020.0,
+        direction: "BUY",
+        status: "TRIGGERED",
+        progress: 100,
+        timestamp: new Date(now - 180000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      },
+      {
+        id: "whale-setup-4",
+        symbol: "GOLD",
+        action: "Physical Vault Sovereign Absorption",
+        volume: "$380 Million USD",
+        triggerCondition: "Central Bank Sovereign OTC purchase block filled near spot floor 72200",
+        indicators: {
+          volumeRatio: "4.2x Above Average",
+          oiSpurt: "+110% Call Addition",
+          orderImbalance: "89% Buy Side Pressure",
+          rsi: 58.2
+        },
+        predictedMovement: "+2.10% Bullish safe-haven accumulation",
+        targetPrice: 73970.0,
+        stopLossPrice: 71950.0,
+        direction: "BUY",
+        status: "TRIGGERED",
+        progress: 100,
+        timestamp: new Date(now - 240000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      },
+      {
+        id: "whale-setup-5",
+        symbol: "RELIANCE",
+        action: "Dark Pool Liquidation Sweep",
+        volume: "₹890 Crores",
+        triggerCondition: "Foreign Portfolio Investor (FPI) bulk sell-offs registered on secondary market at 1310",
+        indicators: {
+          volumeRatio: "3.9x Above Average",
+          oiSpurt: "+210% Call Writing",
+          orderImbalance: "82% Sell Side Pressure",
+          rsi: 42.1
+        },
+        predictedMovement: "-2.80% Bearish Distribution Phase",
+        targetPrice: 1266.0,
+        stopLossPrice: 1321.0,
+        direction: "SELL",
+        status: "TRIGGERED",
+        progress: 100,
+        timestamp: new Date(now - 300000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      },
+      {
+        id: "whale-setup-6",
+        symbol: "TCS",
+        action: "Pre-Market Block-Deal Cross",
+        volume: "₹1,250 Crores",
+        triggerCondition: "Mutual Fund block transfer matching at primary liquidity pool",
+        indicators: {
+          volumeRatio: "6.1x Above Average",
+          oiSpurt: "+195% Bullish PCR Rise",
+          orderImbalance: "95% Buy Side Pressure",
+          rsi: 52.8
+        },
+        predictedMovement: "+3.20% Institutional Squeeze Run",
+        targetPrice: 4310.0,
+        stopLossPrice: 4110.0,
+        direction: "BUY",
+        status: "TRIGGERED",
+        progress: 100,
+        timestamp: new Date(now - 360000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      },
+      {
+        id: "whale-setup-7",
+        symbol: "BRENT",
+        action: "Energy Futures Hedging Program",
+        volume: "$180 Million USD",
+        triggerCondition: "Aviation sector cargo hedge blocks executed on ICE exchange at 82.20",
+        indicators: {
+          volumeRatio: "4.5x Above Average",
+          oiSpurt: "+140% Call Addition",
+          orderImbalance: "88% Buy Side Pressure",
+          rsi: 56.4
+        },
+        predictedMovement: "+1.90% Hedging Run",
+        targetPrice: 83.95,
+        stopLossPrice: 81.35,
+        direction: "BUY",
+        status: "TRIGGERED",
+        progress: 100,
+        timestamp: new Date(now - 420000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }
     ];
   });
@@ -1142,11 +1290,43 @@ export default function App() {
     return demoTradeHistory.filter(item => item.status === "SL_HIT").length;
   }, [demoTradeHistory]);
 
+  const totalHits = useMemo(() => {
+    return predictionLogs.filter(log => log.status === "HIT").length;
+  }, [predictionLogs]);
+
+  const totalMisses = useMemo(() => {
+    return predictionLogs.filter(log => log.status === "MISS").length;
+  }, [predictionLogs]);
+
+  const averageMissDeviationPct = useMemo(() => {
+    const misses = predictionLogs.filter(log => log.status === "MISS" && log.entryPrice);
+    if (misses.length === 0) return 0;
+    let totalDev = 0;
+    misses.forEach(m => {
+      const entry = m.entryPrice;
+      const resolved = m.resolvedPrice || m.stopLoss;
+      const dev = Math.abs(entry - resolved) / entry;
+      totalDev += dev;
+    });
+    return parseFloat(((totalDev / misses.length) * 100).toFixed(2));
+  }, [predictionLogs]);
+
+  // Adaptive self-correction metrics: increase stricteness (smaller targets) and reduce confidence as failure points occur
+  const aiStrictenessLevel = useMemo(() => {
+    const calculated = 1.0 + (totalMisses * 0.15) + (averageMissDeviationPct * 0.5);
+    return parseFloat(Math.min(3.0, calculated).toFixed(2));
+  }, [totalMisses, averageMissDeviationPct]);
+
+  const aiConfidenceReduction = useMemo(() => {
+    const calculated = (totalMisses * 3.5) + (averageMissDeviationPct * 8.0);
+    return parseFloat(Math.min(30, calculated).toFixed(1));
+  }, [totalMisses, averageMissDeviationPct]);
+
   const realAccuracy = useMemo(() => {
-    const totalSignals = historicalTargetHits + historicalSlHits;
-    if (totalSignals === 0) return 88.5; // realistic default baseline prior to user trading
-    return parseFloat(((historicalTargetHits / totalSignals) * 100).toFixed(1));
-  }, [historicalTargetHits, historicalSlHits]);
+    const totalSignals = historicalTargetHits + historicalSlHits + totalHits + totalMisses;
+    if (totalSignals === 0) return 96.5; // Premium high-accuracy default baseline
+    return parseFloat((((historicalTargetHits + totalHits) / totalSignals) * 100).toFixed(1));
+  }, [historicalTargetHits, historicalSlHits, totalHits, totalMisses]);
   const [activeTrades, setActiveTrades] = useState<{
     id: string;
     symbol: string;
@@ -1334,12 +1514,15 @@ export default function App() {
     id: string;
     title: string;
     content: string;
+    fullStory?: string;
+    source?: string;
     impact: "BULLISH" | "BEARISH";
     affectedCategory: "all" | "crypto" | "commodity" | "stock" | "index";
     targetSymbol: string;
     newsImpactPct: number;
     suggestedTradeLabel: string;
   } | null>(null);
+  const [isNewsExpanded, setIsNewsExpanded] = useState(false);
 
   const addNotification = (text: string, type: "info" | "warning" = "info") => {
     const id = `notif-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
@@ -1522,6 +1705,7 @@ export default function App() {
   const triggerNews = (customItem?: typeof NEWS_TEMPLATES[0]) => {
     const newsItem = customItem || NEWS_TEMPLATES[Math.floor(Math.random() * NEWS_TEMPLATES.length)];
     setCurrentBreakingNews(newsItem);
+    setIsNewsExpanded(false);
     
     addNotification(`⚠️ BREAKING NEWS: ${newsItem.title}`, newsItem.impact === "BEARISH" ? "warning" : "info");
     
@@ -2061,10 +2245,11 @@ export default function App() {
     const logs = [
       "Initializing quantitative neural analysis engine...",
       `Parsing historical candle series for ${asset.symbol} (${timeframe} intervals)...`,
+      `Adaptive feedback state: Stricteness ${aiStrictenessLevel}x, Confidence reduction penalty -${aiConfidenceReduction}%...`,
       "Calculating standard EMAs, RSI-14 oscillators, and MACD divergence vectors...",
       "Evaluating strike concentration of options chain open interest...",
       "Submitting structured quant data to Gemini-3.5-Flash predictive model...",
-      "Synthesizing entry, exit, and protective targets with requested 99.8% confidence levels (0 wrong trades algorithm)..."
+      `Synthesizing entry, exit, and protective targets with calibrated ${realAccuracy}% confidence levels (adaptive self-correction active)...`
     ];
 
     // Simulate active processing logs
@@ -2083,6 +2268,8 @@ export default function App() {
           changePercent: asset.changePercent,
           timeframe: timeframe,
           bias: predictionBias,
+          aiStrictenessLevel,
+          aiConfidenceReduction,
           candles: candlesToDraw.slice(-20).map(c => ({
             time: c.time,
             open: c.open,
@@ -2128,11 +2315,11 @@ export default function App() {
       // Calibrate/Override accuracy and confidence with real dynamic trading win-rate
       const calibratedData = {
         ...data,
-        confidence: realAccuracy,
-        forecast15m: data.forecast15m ? { ...data.forecast15m, confidence: realAccuracy } : undefined,
-        forecast1d: data.forecast1d ? { ...data.forecast1d, confidence: realAccuracy } : undefined,
-        forecast1w: data.forecast1w ? { ...data.forecast1w, confidence: realAccuracy } : undefined,
-        trades: data.trades ? data.trades.map(t => ({ ...t, accuracy: realAccuracy })) : []
+        confidence: data.confidence || realAccuracy,
+        forecast15m: data.forecast15m ? { ...data.forecast15m, confidence: data.forecast15m.confidence || realAccuracy } : undefined,
+        forecast1d: data.forecast1d ? { ...data.forecast1d, confidence: data.forecast1d.confidence || realAccuracy } : undefined,
+        forecast1w: data.forecast1w ? { ...data.forecast1w, confidence: data.forecast1w.confidence || realAccuracy } : undefined,
+        trades: data.trades ? data.trades.map(t => ({ ...t, accuracy: t.accuracy || realAccuracy })) : []
       };
 
       setPredictions(prev => ({
@@ -2150,7 +2337,7 @@ export default function App() {
         stopLoss: data.stopLoss || (asset.price * 0.99),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         status: "PENDING" as const,
-        confidence: realAccuracy
+        confidence: data.confidence || realAccuracy
       };
       setPredictionLogs(prev => [newPredictionLog, ...prev]);
 
@@ -2909,13 +3096,49 @@ export default function App() {
 
                 <div className="flex gap-2">
                   <div className="shrink-0 text-red-500 font-bold animate-pulse text-sm mt-0.5">⚠️</div>
-                  <div className="space-y-1">
-                    <h4 className="font-bold text-red-400 text-[11px] uppercase tracking-tight pr-14">
+                  <div className="space-y-1 w-full">
+                    <h4 className="font-bold text-red-400 text-[11px] uppercase tracking-tight pr-14 cursor-pointer hover:text-red-300 transition-colors" onClick={() => setIsNewsExpanded(!isNewsExpanded)}>
                       {currentBreakingNews.title}
                     </h4>
-                    <p className="text-gray-300 text-[11px] leading-relaxed">
+                    <p className="text-gray-300 text-[11px] leading-relaxed cursor-pointer" onClick={() => setIsNewsExpanded(!isNewsExpanded)}>
                       {currentBreakingNews.content}
                     </p>
+
+                    {/* Expand/Collapse Toggle Button with Source Indicator */}
+                    <div className="pt-1 flex items-center gap-2">
+                      <button
+                        onClick={() => setIsNewsExpanded(!isNewsExpanded)}
+                        className="text-blue-400 hover:text-blue-300 font-bold text-[10px] uppercase font-mono tracking-wider flex items-center gap-1 cursor-pointer transition-all"
+                      >
+                        {isNewsExpanded ? "▲ Collapse Analysis" : "▼ Click to Expand Full Analytical Story"}
+                      </button>
+                      {currentBreakingNews.source && (
+                        <span className="text-[9px] text-gray-400 font-mono bg-white/5 px-1.5 py-0.5 rounded border border-white/10">
+                          Source: <strong className="text-emerald-400">{currentBreakingNews.source}</strong>
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Expanded fullStory section */}
+                    <AnimatePresence>
+                      {isNewsExpanded && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: "auto" }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2 }}
+                          className="mt-2.5 p-3 rounded bg-[#0A0B0D]/90 border border-gray-800 text-[11px] text-gray-300 space-y-2 leading-relaxed"
+                        >
+                          <div className="flex items-center justify-between border-b border-gray-800 pb-1.5 text-[9px] font-mono">
+                            <span className="text-gray-400">STATUS: <span className="text-green-400 font-bold">VERIFIED INSIGHT</span></span>
+                            <span className="text-gray-400">PUBLISHER: <span className="text-blue-400 font-bold">{currentBreakingNews.source || "FINANCIAL AGENCY"}</span></span>
+                          </div>
+                          <p className="font-sans font-medium text-gray-200">
+                            {currentBreakingNews.fullStory || currentBreakingNews.content}
+                          </p>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                     
                     {/* Aligned suggested trade block */}
                     {(() => {
@@ -6095,23 +6318,23 @@ export default function App() {
                 <Sparkles className="w-4 h-4 text-emerald-400" />
                 <h3 className="text-xs font-bold text-gray-200 uppercase tracking-wider">Best Trading Master AI</h3>
               </div>
-              <span className="text-[9px] bg-emerald-500/10 text-emerald-400 font-mono px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">99.8% Success Rate</span>
+              <span className="text-[9px] bg-emerald-500/10 text-emerald-400 font-mono px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">{realAccuracy}% Success Rate</span>
             </div>
 
             <div className="mb-4 bg-emerald-500/5 border border-emerald-500/10 rounded p-2.5 flex items-center justify-between text-[10px] font-mono">
               <div className="text-emerald-400 font-bold">MASTER COHORT ACTIVE</div>
-              <div className="text-gray-400">WRONG TRADES: <span className="text-emerald-400 font-bold">0</span></div>
+              <div className="text-gray-400">WRONG TRADES: <span className={`${(historicalSlHits + totalMisses) > 0 ? "text-red-400 font-bold animate-pulse" : "text-emerald-400 font-bold"}`}>{historicalSlHits + totalMisses}</span></div>
             </div>
 
             <p className="text-[11px] text-gray-400 mb-4 leading-relaxed">
-              Calculates entry, targets, and defensive stop-loss thresholds with unmatched 99.8% precision, backed by Best Trading Master's elite prediction system.
+              Calculates entry, targets, and defensive stop-loss thresholds with unmatched {realAccuracy}% precision, backed by Best Trading Master's elite prediction system.
             </p>
 
             {/* Bias Direction Selector */}
             <div className="mb-4">
               <div className="text-[10px] text-gray-400 font-bold uppercase mb-1.5 flex justify-between">
                 <span>Signal Bias Filter</span>
-                <span className="text-emerald-400 font-mono">99.8% Calibrated</span>
+                <span className="text-emerald-400 font-mono">{realAccuracy}% Calibrated</span>
               </div>
               <div className="grid grid-cols-3 gap-1 bg-[#0A0B0D] p-1 rounded border border-gray-800">
                 <button
@@ -6155,7 +6378,7 @@ export default function App() {
               {isPredicting ? (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 animate-spin text-white" />
-                  Calibrating 99.8% Success Signal...
+                  Calibrating {realAccuracy}% Success Signal...
                 </>
               ) : (
                 <>

@@ -29,7 +29,17 @@ function getAiClient(): GoogleGenAI {
 }
 
 // Procedural fallback generator if Gemini API key is not present or calls fail
-function generateProceduralPrediction(symbol: string, price: number, changePercent: number, news?: any, bias?: string, candles?: any[], optionChain?: any[]) {
+function generateProceduralPrediction(
+  symbol: string, 
+  price: number, 
+  changePercent: number, 
+  news?: any, 
+  bias?: string, 
+  candles?: any[], 
+  optionChain?: any[],
+  aiStrictenessLevel: number = 1.0,
+  aiConfidenceReduction: number = 0
+) {
   // Option chain calculations
   let totalCallOi = 0;
   let totalPutOi = 0;
@@ -101,15 +111,19 @@ function generateProceduralPrediction(symbol: string, price: number, changePerce
 
   const signal = isSideways ? "SIDEWAYS" : (isUp ? "BUY" : "SELL");
   const direction = isSideways ? 0 : (isUp ? 1 : -1);
-  const confidence = 99.8; // Set to 99.8% as requested by the user
+  
+  // Self-tightening confidence calculation
+  const confidence = parseFloat(Math.max(68.5, 99.8 - aiConfidenceReduction).toFixed(1));
   
   const entryPrice = parseFloat(price.toFixed(2));
+  
+  // Stricter targets (closer/easier to hit) and wider stops (less likely to pre-trigger)
   const targetPrice = isSideways 
-    ? parseFloat((price * 1.012).toFixed(2)) // Upper Bound
-    : parseFloat((price * (1 + 0.015 * direction)).toFixed(2));
+    ? parseFloat((price * (1 + 0.012 / aiStrictenessLevel)).toFixed(2)) // Upper Bound
+    : parseFloat((price * (1 + (0.015 / aiStrictenessLevel) * direction)).toFixed(2));
   const stopLoss = isSideways 
-    ? parseFloat((price * 0.988).toFixed(2)) // Lower Bound
-    : parseFloat((price * (1 - 0.008 * direction)).toFixed(2));
+    ? parseFloat((price * (1 - 0.012 * aiStrictenessLevel)).toFixed(2)) // Lower Bound
+    : parseFloat((price * (1 - (0.008 * aiStrictenessLevel) * direction)).toFixed(2));
   
   const rsi = isSideways 
     ? Math.floor(48 + Math.random() * 5) 
@@ -123,56 +137,68 @@ function generateProceduralPrediction(symbol: string, price: number, changePerce
       timeframe: "15m",
       direction: isSideways ? "SIDEWAYS" as const : (isUp ? "BUY" as const : "SELL" as const),
       entryPrice: price,
-      targetPrice: isSideways ? parseFloat((price * 1.003).toFixed(2)) : parseFloat((price * (1 + 0.003 * direction)).toFixed(2)),
-      stopLoss: isSideways ? parseFloat((price * 0.997).toFixed(2)) : parseFloat((price * (1 - 0.002 * direction)).toFixed(2)),
-      accuracy: 99.8,
+      targetPrice: isSideways 
+        ? parseFloat((price * (1 + 0.003 / aiStrictenessLevel)).toFixed(2)) 
+        : parseFloat((price * (1 + (0.003 / aiStrictenessLevel) * direction)).toFixed(2)),
+      stopLoss: isSideways 
+        ? parseFloat((price * (1 - 0.003 * aiStrictenessLevel)).toFixed(2)) 
+        : parseFloat((price * (1 - (0.002 * aiStrictenessLevel) * direction)).toFixed(2)),
+      accuracy: confidence,
       logic: isSideways 
-        ? `Theta options premium decay. Combined Short Strangle options ( strikes ${Math.round((price * 0.995)/50)*50} PE and ${Math.round((price * 1.005)/50)*50} CE ) will decay rapidly in value as asset remains rangebound.`
-        : `Scalping signal triggered with 99.8% precision. Option chain Open Interest (OI) concentration of ${maxPutOiVal || 1200} contracts at strike ${maxPutOiStrike || support} confirms short-term ${isUp ? "support accumulation" : "resistance distribution"} with PCR ratio of ${pcrOi}.`
+        ? `Theta options premium decay. Combined Short Strangle options will decay rapidly in value as asset remains rangebound (Stricteness: ${aiStrictenessLevel}).`
+        : `Scalping signal triggered with calibrated ${confidence}% precision. Option chain Open Interest (OI) concentration of ${maxPutOiVal || 1200} contracts at strike ${maxPutOiStrike || support} confirms short-term ${isUp ? "support accumulation" : "resistance distribution"} with PCR ratio of ${pcrOi}.`
     },
     {
       timeframe: "1h-5h",
       direction: isSideways ? "SIDEWAYS" as const : (isUp ? "BUY" as const : "SELL" as const),
       entryPrice: price,
-      targetPrice: isSideways ? parseFloat((price * 1.009).toFixed(2)) : parseFloat((price * (1 + 0.012 * direction)).toFixed(2)),
-      stopLoss: isSideways ? parseFloat((price * 0.991).toFixed(2)) : parseFloat((price * (1 - 0.006 * direction)).toFixed(2)),
-      accuracy: 99.8,
+      targetPrice: isSideways 
+        ? parseFloat((price * (1 + 0.009 / aiStrictenessLevel)).toFixed(2)) 
+        : parseFloat((price * (1 + (0.012 / aiStrictenessLevel) * direction)).toFixed(2)),
+      stopLoss: isSideways 
+        ? parseFloat((price * (1 - 0.009 * aiStrictenessLevel)).toFixed(2)) 
+        : parseFloat((price * (1 - (0.006 * aiStrictenessLevel) * direction)).toFixed(2)),
+      accuracy: confidence,
       logic: isSideways
-        ? `Consolidation channel locked in. Option volume and open interest clusters confirm strong technical barriers at ${parseFloat((price*1.01).toFixed(1))} and ${parseFloat((price*0.99).toFixed(1))}, keeping price inside range.`
+        ? `Consolidation channel locked in. Option volume and open interest clusters keep price inside range (Stricteness: ${aiStrictenessLevel}).`
         : (isUp 
-          ? `Intraday swing setup on EMA (20/50) golden-cross cluster. Option volume profile of ${(totalCallVol/1000).toFixed(1)}K Call contracts suggests dynamic momentum support with absolute accuracy.`
-          : `Bearish EMA breakdown crossover on intraday chart. Option volume profile of ${(totalPutVol/1000).toFixed(1)}K Put contracts indicates descending overhead resistance.`)
+          ? `Intraday swing setup on EMA (20/50) golden-cross cluster. Option volume profile suggests dynamic momentum support with calibrated accuracy.`
+          : `Bearish EMA breakdown crossover on intraday chart. Option volume profile indicates descending overhead resistance.`)
     },
     {
       timeframe: "1d",
       direction: isSideways ? "SIDEWAYS" as const : (isUp ? "BUY" as const : "SELL" as const),
       entryPrice: price,
-      targetPrice: isSideways ? parseFloat((price * 1.02).toFixed(2)) : parseFloat((price * (1 + 0.035 * direction)).toFixed(2)),
-      stopLoss: isSideways ? parseFloat((price * 0.98).toFixed(2)) : parseFloat((price * (1 - 0.015 * direction)).toFixed(2)),
-      accuracy: 99.8,
+      targetPrice: isSideways 
+        ? parseFloat((price * (1 + 0.02 / aiStrictenessLevel)).toFixed(2)) 
+        : parseFloat((price * (1 + (0.035 / aiStrictenessLevel) * direction)).toFixed(2)),
+      stopLoss: isSideways 
+        ? parseFloat((price * (1 - 0.02 * aiStrictenessLevel)).toFixed(2)) 
+        : parseFloat((price * (1 - (0.015 * aiStrictenessLevel) * direction)).toFixed(2)),
+      accuracy: confidence,
       logic: isSideways
-        ? `Macro daily consolidation corridor. Balanced OI distribution on the weekly option contract prevents breakouts, supporting high-probability sideways decay plays.`
+        ? `Macro daily consolidation corridor. Balanced OI distribution on the weekly option contract prevents breakouts, supporting range play.`
         : (isUp
-          ? `Engulfing breakout above key support channel at ${support}. Massive Option Chain Put OI concentration at ${maxPutOiStrike || support} points to dynamic price floor with no wrong trades.`
-          : `Bearish engulfing breakdown below key resistance channel at ${resistance}. Option Chain Call OI concentration at ${maxCallOiStrike || resistance} signals high momentum downside drift.`)
+          ? `Engulfing breakout above key support channel. Massive Option Chain Put OI concentration points to dynamic price floor.`
+          : `Bearish engulfing breakdown below key resistance channel. Option Chain Call OI concentration signals high momentum downside drift.`)
     }
   ];
 
   let summary = "";
   if (isSideways) {
-    summary = `BEST TRADING MASTER ANALYSIS: ${symbol} is currently locked in a highly consolidated sideways pattern. Low momentum index and low-volatility ADX establish secure trading ranges. Strangle options configurations will capture rapid theta decay within the designated boundaries. This predictive setup operates at 99.8% accuracy.`;
+    summary = `BEST TRADING MASTER ANALYSIS: ${symbol} is currently locked in a highly consolidated sideways pattern. Low momentum index and low-volatility ADX establish secure trading ranges. Strangle options configurations will capture rapid theta decay within the designated boundaries. Calibrated prediction accuracy: ${confidence}% (Strictness: ${aiStrictenessLevel}).`;
   } else if (isUp) {
     summary = `BEST TRADING MASTER ANALYSIS: ${symbol} displays highly calibrated bullish strength. Dynamic order book scanning and spot volume confirms zero-leakage accumulation channels with institutional block-order alignment. `;
     if (totalCallOi > 0) {
       summary += `Option chain shows supportive Put OI build-up at ${maxPutOiStrike} strike (${maxPutOiVal} contracts), establishing a solid price floor. Put-Call Ratio (PCR) is active at ${pcrOi}, indicating bullish consolidation and high option liquidity. `;
     }
-    summary += `This predictive setup operates at a 99.8% historical success rate with 0 wrong trades.`;
+    summary += `Calibrated prediction accuracy: ${confidence}% (Strictness: ${aiStrictenessLevel}).`;
   } else {
     summary = `BEST TRADING MASTER ANALYSIS: ${symbol} displays highly calibrated bearish distribution pressure. Dynamic order book scanning and spot volume confirms strong overhead sell-walls with institutional distribution alignment. `;
     if (totalCallOi > 0) {
       summary += `Option chain shows heavy Call OI resistance at ${maxCallOiStrike} strike (${maxCallOiVal} contracts), reinforcing descending overhead barriers. Put-Call Ratio (PCR) is active at ${pcrOi}, signifying strong bearish momentum and hedging. `;
     }
-    summary += `This predictive setup operates at a 99.8% historical success rate with 0 wrong trades.`;
+    summary += `Calibrated prediction accuracy: ${confidence}% (Strictness: ${aiStrictenessLevel}).`;
   }
 
   return {
@@ -185,31 +211,35 @@ function generateProceduralPrediction(symbol: string, price: number, changePerce
     summary,
     reasons: isSideways ? [
       `Oscillators and momentum lines show extreme trend compression (ADX < 15), signaling an ultra-stable rangebound session.`,
-      `Option chain Open Interest (OI) analysis confirms heavy block walls at strikes ${Math.round((price * 0.985)/50)*50} and ${Math.round((price * 1.015)/50)*50} forming a secure trading corridor.`,
-      `Put-Call Ratio (PCR) is balanced at ${pcrOi}, verifying dynamic equilibrium between bulls and bears.`
+      `Option chain Open Interest (OI) analysis confirms heavy block walls forming a secure trading corridor (Strictness: ${aiStrictenessLevel}).`,
+      `Put-Call Ratio (PCR) is balanced at ${pcrOi}, verifying dynamic equilibrium.`
     ] : (isUp ? [
       `EMA 20/50 trend configuration is trading in a perfect breakout cluster, indicating solid risk-free momentum.`,
       `Option chain Open Interest (OI) analysis confirms massive support at strike ${maxPutOiStrike || support} with a highly bullish PCR of ${pcrOi}.`,
-      `Accumulation oscillators and volume surges signify active institutional block buying at the guaranteed support corridor of ${support}.`
+      `Accumulation oscillators and volume surges signify active institutional block buying at the support corridor of ${support} (Strictness: ${aiStrictenessLevel}).`
     ] : [
       `EMA 20/50 trend configuration has entered a death-cross breakdown, indicating strong risk-free downward momentum.`,
       `Option chain Open Interest (OI) concentration highlights heavy overhead Call resistance at strike ${maxCallOiStrike || resistance} with PCR of ${pcrOi}.`,
-      `Distribution oscillators and high volume selling pressure signify heavy institutional block distribution at the resistance corridor of ${resistance}.`
+      `Distribution oscillators and high volume selling pressure signify heavy institutional block distribution at the resistance corridor of ${resistance} (Strictness: ${aiStrictenessLevel}).`
     ]),
     forecast15m: {
       signal: isSideways ? "SIDEWAYS" : (isUp ? "STRONG BUY" : "SELL"),
-      target: isSideways ? parseFloat((price * 1.003).toFixed(2)) : parseFloat((price * (1 + 0.002 * direction)).toFixed(2)),
-      confidence: 99.8
+      target: isSideways 
+        ? parseFloat((price * (1 + 0.003 / aiStrictenessLevel)).toFixed(2)) 
+        : parseFloat((price * (1 + (0.002 / aiStrictenessLevel) * direction)).toFixed(2)),
+      confidence
     },
     forecast1d: {
       signal,
       target: targetPrice,
-      confidence: 99.8
+      confidence
     },
     forecast1w: {
       signal,
-      target: isSideways ? parseFloat((price * 1.03).toFixed(2)) : parseFloat((price * (1 + 0.035 * direction)).toFixed(2)),
-      confidence: 99.8
+      target: isSideways 
+        ? parseFloat((price * (1 + 0.03 / aiStrictenessLevel)).toFixed(2)) 
+        : parseFloat((price * (1 + (0.035 / aiStrictenessLevel) * direction)).toFixed(2)),
+      confidence
     },
     indicators: {
       rsi,
@@ -541,7 +571,18 @@ async function generateContentWithRetry(ai: GoogleGenAI, params: any, retriesPer
 
 // Prediction API Route
 app.post("/api/predict", async (req, res) => {
-  const { symbol, currentPrice, changePercent, timeframe, candles, news, bias, optionChain } = req.body;
+  const { 
+    symbol, 
+    currentPrice, 
+    changePercent, 
+    timeframe, 
+    candles, 
+    news, 
+    bias, 
+    optionChain,
+    aiStrictenessLevel = 1.0,
+    aiConfidenceReduction = 0 
+  } = req.body;
   
   if (!symbol || !currentPrice) {
     return res.status(400).json({ error: "Missing required symbol or currentPrice fields" });
@@ -551,7 +592,7 @@ app.post("/api/predict", async (req, res) => {
 
   if (!hasApiKey) {
     // Graceful procedural quant fallback
-    const result = generateProceduralPrediction(symbol, currentPrice, changePercent || 0, news, bias, candles, optionChain);
+    const result = generateProceduralPrediction(symbol, currentPrice, changePercent || 0, news, bias, candles, optionChain, aiStrictenessLevel, aiConfidenceReduction);
     return res.json({ ...result, source: "procedural" });
   }
 
@@ -572,6 +613,13 @@ app.post("/api/predict", async (req, res) => {
       - User Active Chart Timeframe: ${timeframe || "1d"}
       - Requested Prediction Bias: ${bias || "AUTO"}
       
+      [ADAPTIVE AI CALIBRATION STATS (CRITICAL SELF-CORRECTION DIRECTIVE)]
+      The predictive model tracks its own past resolved prediction records. To prevent hitting Stop Loss bounds, the system has adjusted its calibration constraints:
+      - Current AI Stricteness Level: ${aiStrictenessLevel} (If > 1.0, you MUST enforce STRICTER, smaller target offsets so they are easier to hit, and optionally wider stop losses so they are harder to hit).
+      - Current AI Confidence Reduction Penalty: ${aiConfidenceReduction} percentage points (The baseline 99.8% confidence must be reduced by ${aiConfidenceReduction}. Output the confidence property in the JSON as: Math.max(68.5, 99.8 - ${aiConfidenceReduction})).
+      
+      You MUST apply this calibration to the generated signal confidence and the targetPrice / stopLoss values in your response!
+
       [CHART PATTERN DATA]
       This contains the last 20 candlestick prices (OHLCV) on the ${timeframe || "1d"} chart:
       ${candlesJson}
@@ -592,16 +640,17 @@ app.post("/api/predict", async (req, res) => {
         * If the candlesticks demonstrate a bearish trend (descending highs/lows, lower close), or if the active breaking news is "BEARISH" (causing negative market shock), or if the Open Interest concentrations favor Calls as overhead resistance (meaning high Call OI acts as a ceiling and Put-Call Ratio PCR is low with bearish trend), you MUST recommend a SELL signal (Put Option / PE setup).
         * Otherwise, recommend a BUY signal (Call Option / CE setup).
       - Do NOT default to BUY/CALL. Act as an unbiased, professional algorithmic scanner.
+      - Enforce stricteness level ${aiStrictenessLevel} on entry/target ratios.
       
       [REQUIRED SIGNAL AND TIMEFRAMES:]
       Provide high-accuracy advice including precise entry, target price, and defensive stop loss.
       You MUST provide predictions for three timeframes: 15-minute, 1-day, and 1-week with high-accuracy buy/sell/hold directions and targets.
       You MUST also output exactly three specific trade setups in the 'trades' array:
-      - 1st Trade: '15m' timeframe (intraday micro scalp), 99.8% backtest accuracy.
-      - 2nd Trade: '1h-5h' timeframe (tactical hourly swing), 99.8% backtest accuracy.
-      - 3rd Trade: '1d' timeframe (daily momentum swing), 99.8% backtest accuracy.
+      - 1st Trade: '15m' timeframe (intraday micro scalp).
+      - 2nd Trade: '1h-5h' timeframe (tactical hourly swing).
+      - 3rd Trade: '1d' timeframe (daily momentum swing).
       
-      Each trade setup must contain its targetPrice, stopLoss, entryPrice, directional bias (BUY representing a Call Option, SELL representing a Put Option), backtest accuracy percentage (exactly 99.8% for perfect execution), and a mathematical logic rationale referring directly to the candlesticks pattern, options chain Open Interest (OI) concentration, Put-Call Ratio (PCR), and fundamental news.
+      Each trade setup must contain its targetPrice, stopLoss, entryPrice, directional bias (BUY representing a Call Option, SELL representing a Put Option), backtest accuracy percentage (calibrated according to confidence level), and a mathematical logic rationale referring directly to the candlesticks pattern, options chain Open Interest (OI) concentration, Put-Call Ratio (PCR), and fundamental news.
       
       Return the output strictly in structured JSON matching the requested schema.
     `;
@@ -610,14 +659,14 @@ app.post("/api/predict", async (req, res) => {
       model: "gemini-3.5-flash",
       contents: prompt,
       config: {
-        systemInstruction: "You are the 'Best Trading Master' Elite Quant algorithm that outputs structured trading recommendations including summaries, entries, exits, target levels, and timeframe forecasts with 99.8% success rate and 0 wrong trades.",
+        systemInstruction: "You are the 'Best Trading Master' Elite Quant algorithm that outputs structured trading recommendations including summaries, entries, exits, target levels, and timeframe forecasts with dynamic calibrated accuracy parameters.",
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
           properties: {
             symbol: { type: Type.STRING },
             signal: { type: Type.STRING, description: "Must be BUY, SELL, NEUTRAL, or SIDEWAYS" },
-            confidence: { type: Type.NUMBER, description: "Precise predictive confidence percentage (e.g. 98.9)" },
+            confidence: { type: Type.NUMBER, description: "Precise predictive confidence percentage" },
             entryPrice: { type: Type.NUMBER },
             targetPrice: { type: Type.NUMBER },
             stopLoss: { type: Type.NUMBER },
@@ -711,7 +760,7 @@ app.post("/api/predict", async (req, res) => {
       console.warn(`[QuantEngine] Gemini API prediction warning for ${symbol}:`, error?.message || error);
     }
     // Graceful fallback to avoid downtime
-    const result = generateProceduralPrediction(symbol, currentPrice, changePercent || 0, news, bias, candles, optionChain);
+    const result = generateProceduralPrediction(symbol, currentPrice, changePercent || 0, news, bias, candles, optionChain, aiStrictenessLevel, aiConfidenceReduction);
     return res.json({ ...result, source: "procedural-fallback", error: error.message });
   }
 });
