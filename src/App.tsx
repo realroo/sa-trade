@@ -614,7 +614,7 @@ export default function App() {
     }
   }, []);
 
-  // Periodic background real-time price fetch every 2.5 seconds (automatically updates every time if enabled)
+  // Periodic background real-time price fetch every 3.6 seconds (automatically updates every time if enabled)
   useEffect(() => {
     if (!autoSyncWithLiveMarket) return;
     
@@ -623,7 +623,7 @@ export default function App() {
 
     const timer = setInterval(() => {
       syncLivePrices(true);
-    }, 2500);
+    }, 3600);
     return () => clearInterval(timer);
   }, [autoSyncWithLiveMarket, selectedSymbol]);
 
@@ -2198,6 +2198,8 @@ export default function App() {
             }
           });
 
+          const shouldUpdateOptions = asset.symbol === selectedSymbol;
+
           return {
             ...asset,
             price: newPrice,
@@ -2215,7 +2217,7 @@ export default function App() {
             candles1w: updatedCandles1w,
             candles1M: updatedCandles1M,
             // Re-center option chain periodically around current spot price
-            optionChain: generateOptionChain(newPrice, asset.symbol === "BTC" ? 10000 : asset.symbol === "NIFTY" ? 50 : asset.symbol === "BANKNIFTY" ? 100 : asset.symbol === "GOLD" ? 100 : asset.symbol === "SILVER" ? 500 : asset.symbol === "CRUDEOIL" ? 100 : asset.symbol === "BRENT" ? 1 : 20)
+            optionChain: shouldUpdateOptions ? generateOptionChain(newPrice, asset.symbol === "BTC" ? 10000 : asset.symbol === "NIFTY" ? 50 : asset.symbol === "BANKNIFTY" ? 100 : asset.symbol === "GOLD" ? 100 : asset.symbol === "SILVER" ? 500 : asset.symbol === "CRUDEOIL" ? 100 : asset.symbol === "BRENT" ? 1 : 20) : asset.optionChain
           };
         });
 
@@ -2490,6 +2492,75 @@ export default function App() {
       return sum + (tradePnl * 100);
     }, 0);
   }, [activeTrades, assets]);
+
+  const derivativesStrategies = useMemo(() => {
+    const step = selectedAsset.symbol === "BTC" ? 10000 : selectedAsset.symbol === "NIFTY" ? 50 : selectedAsset.symbol === "BANKNIFTY" ? 100 : selectedAsset.symbol === "GOLD" ? 100 : selectedAsset.symbol === "SILVER" ? 500 : selectedAsset.symbol === "CRUDEOIL" ? 100 : selectedAsset.symbol === "BRENT" ? 1 : 20;
+    const nearestStrike = Math.round(selectedAsset.price / step) * step;
+    const recType = optionsType;
+    const showCalls = optionsType === "CE";
+
+    // 3 Strategies
+    const itmStrike = showCalls ? nearestStrike - step : nearestStrike + step;
+    const atmStrike = nearestStrike;
+    const otmStrike = showCalls ? nearestStrike + step : nearestStrike - step;
+
+    const itmItem = selectedAsset.optionChain.find(item => item.strikePrice === itmStrike);
+    const atmItem = selectedAsset.optionChain.find(item => item.strikePrice === atmStrike);
+    const otmItem = selectedAsset.optionChain.find(item => item.strikePrice === otmStrike);
+
+    const defaultPrem = Math.max(1.5, parseFloat((selectedAsset.price * 0.01).toFixed(2)));
+    const itmLtp = showCalls ? (itmItem?.calls.ltp ?? parseFloat((defaultPrem * 1.8).toFixed(2))) : (itmItem?.puts.ltp ?? parseFloat((defaultPrem * 1.8).toFixed(2)));
+    const atmLtp = showCalls ? (atmItem?.calls.ltp ?? parseFloat(defaultPrem.toFixed(2))) : (atmItem?.puts.ltp ?? parseFloat(defaultPrem.toFixed(2)));
+    const otmLtp = showCalls ? (otmItem?.calls.ltp ?? parseFloat((defaultPrem * 0.4).toFixed(2))) : (otmItem?.puts.ltp ?? parseFloat((defaultPrem * 0.4).toFixed(2)));
+
+    const expiryStr = getWeeklyExpiryDateStr();
+    return [
+      {
+        id: "itm",
+        name: showCalls ? "In-the-Money (ITM) CALL Option" : "In-the-Money (ITM) PUT Option",
+        label: "Conservative Strategy",
+        badge: "Highest Chance of Hitting",
+        isHighestChance: true,
+        probability: 84,
+        strike: itmStrike,
+        type: recType,
+        ltp: itmLtp,
+        contract: `${selectedAsset.symbol} ${expiryStr} ${itmStrike} ${recType}`,
+        risk: "Low Risk (Delta ~0.75)",
+        desc: showCalls 
+          ? "This call contract is already in-the-money. Backed by high intrinsic value, it has the highest statistical chance of success. Best for stable, secure gains."
+          : "This put contract is already in-the-money. Protects against downside, carrying rich intrinsic value and high chance of hitting targets."
+      },
+      {
+        id: "atm",
+        name: showCalls ? "At-the-Money (ATM) CALL Option" : "At-the-Money (ATM) PUT Option",
+        label: "Balanced Strategy",
+        badge: "Balanced Delta",
+        isHighestChance: false,
+        probability: 52,
+        strike: atmStrike,
+        type: recType,
+        ltp: atmLtp,
+        contract: `${selectedAsset.symbol} ${expiryStr} ${atmStrike} ${recType}`,
+        risk: "Moderate Risk (Delta ~0.50)",
+        desc: "Sits exactly at current spot price. Perfectly balances premium cost with immediate exposure to breakout momentum in either direction."
+      },
+      {
+        id: "otm",
+        name: showCalls ? "Out-of-the-Money (OTM) CALL Option" : "Out-of-the-Money (OTM) PUT Option",
+        label: "Aggressive Speculation",
+        badge: "High Risk, extreme reward",
+        isHighestChance: false,
+        probability: 24,
+        strike: otmStrike,
+        type: recType,
+        ltp: otmLtp,
+        contract: `${selectedAsset.symbol} ${expiryStr} ${otmStrike} ${recType}`,
+        risk: "High Risk (Delta ~0.25)",
+        desc: "Cheap speculative option with low probability of success. Susceptible to rapid time decay (Theta) unless strong explosive move occurs."
+      }
+    ];
+  }, [selectedAsset, optionsType]);
 
   return (
     <div className="min-h-screen bg-[#0A0B0D] text-gray-200 font-sans antialiased selection:bg-blue-600 selection:text-white pb-12 flex flex-col">
@@ -4849,73 +4920,9 @@ export default function App() {
 
             {activeTab === "options" && (() => {
               const step = selectedAsset.symbol === "BTC" ? 10000 : selectedAsset.symbol === "NIFTY" ? 50 : selectedAsset.symbol === "BANKNIFTY" ? 100 : selectedAsset.symbol === "GOLD" ? 100 : selectedAsset.symbol === "SILVER" ? 500 : selectedAsset.symbol === "CRUDEOIL" ? 100 : selectedAsset.symbol === "BRENT" ? 1 : 20;
-              const nearestStrike = Math.round(selectedAsset.price / step) * step;
               const isBullish = selectedAsset.changePercent >= 0;
-              const recType = optionsType;
               const showCalls = optionsType === "CE";
               const currencySymbol = "₹";
-
-              // 3 Strategies
-              const itmStrike = showCalls ? nearestStrike - step : nearestStrike + step;
-              const atmStrike = nearestStrike;
-              const otmStrike = showCalls ? nearestStrike + step : nearestStrike - step;
-
-              const itmItem = selectedAsset.optionChain.find(item => item.strikePrice === itmStrike);
-              const atmItem = selectedAsset.optionChain.find(item => item.strikePrice === atmStrike);
-              const otmItem = selectedAsset.optionChain.find(item => item.strikePrice === otmStrike);
-
-              const defaultPrem = Math.max(1.5, parseFloat((selectedAsset.price * 0.01).toFixed(2)));
-              const itmLtp = showCalls ? (itmItem?.calls.ltp ?? parseFloat((defaultPrem * 1.8).toFixed(2))) : (itmItem?.puts.ltp ?? parseFloat((defaultPrem * 1.8).toFixed(2)));
-              const atmLtp = showCalls ? (atmItem?.calls.ltp ?? parseFloat(defaultPrem.toFixed(2))) : (atmItem?.puts.ltp ?? parseFloat(defaultPrem.toFixed(2)));
-              const otmLtp = showCalls ? (otmItem?.calls.ltp ?? parseFloat((defaultPrem * 0.4).toFixed(2))) : (otmItem?.puts.ltp ?? parseFloat((defaultPrem * 0.4).toFixed(2)));
-
-              const expiryStr = getWeeklyExpiryDateStr();
-              const strategies = [
-                {
-                  id: "itm",
-                  name: showCalls ? "In-the-Money (ITM) CALL Option" : "In-the-Money (ITM) PUT Option",
-                  label: "Conservative Strategy",
-                  badge: "Highest Chance of Hitting",
-                  isHighestChance: true,
-                  probability: 84,
-                  strike: itmStrike,
-                  type: recType,
-                  ltp: itmLtp,
-                  contract: `${selectedAsset.symbol} ${expiryStr} ${itmStrike} ${recType}`,
-                  risk: "Low Risk (Delta ~0.75)",
-                  desc: showCalls 
-                    ? "This call contract is already in-the-money. Backed by high intrinsic value, it has the highest statistical chance of success. Best for stable, secure gains."
-                    : "This put contract is already in-the-money. Protects against downside, carrying rich intrinsic value and high chance of hitting targets."
-                },
-                {
-                  id: "atm",
-                  name: showCalls ? "At-the-Money (ATM) CALL Option" : "At-the-Money (ATM) PUT Option",
-                  label: "Balanced Strategy",
-                  badge: "Balanced Delta",
-                  isHighestChance: false,
-                  probability: 52,
-                  strike: atmStrike,
-                  type: recType,
-                  ltp: atmLtp,
-                  contract: `${selectedAsset.symbol} ${expiryStr} ${atmStrike} ${recType}`,
-                  risk: "Moderate Risk (Delta ~0.50)",
-                  desc: "Sits exactly at current spot price. Perfectly balances premium cost with immediate exposure to breakout momentum in either direction."
-                },
-                {
-                  id: "otm",
-                  name: showCalls ? "Out-of-the-Money (OTM) CALL Option" : "Out-of-the-Money (OTM) PUT Option",
-                  label: "Aggressive Speculation",
-                  badge: "High Risk, extreme reward",
-                  isHighestChance: false,
-                  probability: 24,
-                  strike: otmStrike,
-                  type: recType,
-                  ltp: otmLtp,
-                  contract: `${selectedAsset.symbol} ${expiryStr} ${otmStrike} ${recType}`,
-                  risk: "High Risk (Delta ~0.25)",
-                  desc: "Cheap speculative option with low probability of success. Susceptible to rapid time decay (Theta) unless strong explosive move occurs."
-                }
-              ];
 
               return (
                 <div className="overflow-x-auto space-y-4">
@@ -4961,7 +4968,7 @@ export default function App() {
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-                      {strategies.map((strat) => (
+                      {derivativesStrategies.map((strat) => (
                         <div 
                           key={strat.id} 
                           className={`relative rounded-lg p-3.5 border transition-all flex flex-col justify-between ${

@@ -507,8 +507,8 @@ app.get("/api/live-prices", (req, res) => {
 
 // Helper function to call Gemini API with retry and model-fallback logic to handle temporary 503/UNAVAILABLE/rate-limit errors
 async function generateContentWithRetry(ai: GoogleGenAI, params: any, retriesPerModel: number = 2, delay: number = 1000): Promise<any> {
-  const fallbackModels = ["gemini-3.5-flash", "gemini-flash-latest", "gemini-3.1-flash-lite"];
-  const requestedModel = params.model || "gemini-3.5-flash";
+  const fallbackModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+  const requestedModel = params.model || "gemini-2.5-flash";
   
   const modelsToTry = [requestedModel];
   for (const fallback of fallbackModels) {
@@ -656,7 +656,7 @@ app.post("/api/predict", async (req, res) => {
     `;
 
     const response = await generateContentWithRetry(ai, {
-      model: "gemini-3.5-flash",
+      model: "gemini-2.5-flash",
       contents: prompt,
       config: {
         systemInstruction: "You are the 'Best Trading Master' Elite Quant algorithm that outputs structured trading recommendations including summaries, entries, exits, target levels, and timeframe forecasts with dynamic calibrated accuracy parameters.",
