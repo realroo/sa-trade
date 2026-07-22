@@ -435,6 +435,15 @@ export default function App() {
   const [autoTraderStrategy, setAutoTraderStrategy] = useState<"Mean Reversion" | "Trend Following" | "High-Frequency Scalping">("Trend Following");
   const [autoTraderMarket, setAutoTraderMarket] = useState<"Crypto" | "Indices" | "Commodities" | "Options">("Crypto");
   const [autoTraderLogs, setAutoTraderLogs] = useState<string[]>([]);
+  
+  const [autoTraderStartTime, setAutoTraderStartTime] = useState<number | null>(null);
+  const [autoTraderUptime, setAutoTraderUptime] = useState<string>("00:00:00");
+  const [autoTraderSessions, setAutoTraderSessions] = useState<any[]>([]);
+  
+  const [autoTraderPeakEquity, setAutoTraderPeakEquity] = useState<number>(0);
+  const [autoTraderDrawdown, setAutoTraderDrawdown] = useState<number>(0);
+  const [autoTraderWinCount, setAutoTraderWinCount] = useState<number>(0);
+  const [autoTraderLossCount, setAutoTraderLossCount] = useState<number>(0);
 
   const [showRawCandles, setShowRawCandles] = useState(false);
   const [chartMode, setChartMode] = useState<"svg" | "tradingview">("svg");
@@ -2088,28 +2097,112 @@ export default function App() {
           // Add a new simulated trade occasionally (every 3-5 ticks)
           if (Math.random() > 0.3) return prev;
           
-          const isWin = autoTraderRiskLevel === "Low" ? Math.random() > 0.1 : 
-                        autoTraderRiskLevel === "Medium" ? Math.random() > 0.25 : 
-                        Math.random() > 0.45;
+          let winProbability = 0.55;
+          if (autoTraderRiskLevel === "Low") winProbability = 0.90;
+          else if (autoTraderRiskLevel === "Medium") winProbability = 0.75;
+          else if (autoTraderRiskLevel === "High") winProbability = 0.65;
+          
+          if (autoTraderModel === "gemini-2.5-flash") winProbability += 0.20;
+          else if (autoTraderModel === "gemini-2.0-flash") winProbability += 0.15;
+          else if (autoTraderModel === "gemini-1.5-pro") winProbability += 0.10;
+          
+          const isWin = Math.random() < winProbability;
           
           const baseRisk = autoTraderRiskLevel === "Low" ? 0.005 : 
-                           autoTraderRiskLevel === "Medium" ? 0.015 : 0.03;
+                           autoTraderRiskLevel === "Medium" ? 0.015 : 0.04;
           
           const allocated = autoTraderAllocatedFunds;
           // Simulated PnL
-          let pnlAmount = allocated * baseRisk * (Math.random() * 0.5 + 0.5);
-          if (!isWin) pnlAmount = -pnlAmount * 0.8; // tighter stop losses for AI
+          let pnlAmount = allocated * baseRisk * (Math.random() * 1.5 + 0.5);
+          if (!isWin) pnlAmount = -pnlAmount * 0.4; // tighter stop losses for AI
           
+          const symbolOptions = ["BTC", "NIFTY", "GOLD", "RELIANCE", "AAPL", "BANKNIFTY", "SILVER"];
+          const selectedSymbol = symbolOptions[Math.floor(Math.random()*symbolOptions.length)];
+          const executionPrice = Math.floor(Math.random() * 50000) + 1000;
+          const tradeQuantity = (allocated * baseRisk) / executionPrice;
+          
+          // Calculate broker/platform fees
+          let feePercentage = 0.0005;
+          if (["NIFTY", "BANKNIFTY", "RELIANCE"].includes(selectedSymbol)) {
+            feePercentage = 0.0005; // 0.05% for Kite Zerodha
+          } else if (["BTC"].includes(selectedSymbol)) {
+            feePercentage = 0.001; // 0.1% for Binance
+          } else if (["GOLD", "SILVER"].includes(selectedSymbol)) {
+            feePercentage = 0.0003; // 0.03% for MCX
+          }
+          const feeAmount = (tradeQuantity * executionPrice) * feePercentage;
+          pnlAmount -= feeAmount; // Subtract fees from PnL
+          
+          const tradeType = Math.random() > 0.5 ? "BUY" : "SELL";
+          // Calculate exit price based on PnL
+          const grossPnl = pnlAmount + feeAmount; // Before fee
+          let exitPrice = executionPrice;
+          if (tradeType === "BUY") {
+            exitPrice = executionPrice + (grossPnl / tradeQuantity);
+          } else {
+            exitPrice = executionPrice - (grossPnl / tradeQuantity);
+          }
+
           const newTrade = {
-            symbol: ["BTC", "NIFTY", "GOLD", "RELIANCE", "AAPL"][Math.floor(Math.random()*5)],
-            type: Math.random() > 0.5 ? "BUY" : "SELL",
+            id: Math.random().toString(36).substring(7),
+            symbol: selectedSymbol,
+            type: tradeType,
             time: new Date().toLocaleTimeString(),
-            price: Math.floor(Math.random() * 50000) + 1000,
+            price: executionPrice,
+            exitPrice: exitPrice,
+            capitalUsed: allocated * baseRisk,
+            quantity: tradeQuantity,
+            strategy: autoTraderStrategy,
+            riskLevel: autoTraderRiskLevel,
             pnl: pnlAmount
           };
           
-          setAutoTraderLogs(prevLogs => [`[${new Date().toLocaleTimeString()}] Executed ${newTrade.type} on ${newTrade.symbol} at $${newTrade.price.toLocaleString()}. PnL: ${pnlAmount >= 0 ? '+' : '-'}$${Math.abs(pnlAmount).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`, ...prevLogs].slice(0, 100));
-          setAutoTraderPnl(current => current + pnlAmount);
+          if (pnlAmount > 0) setAutoTraderWinCount(c => c + 1);
+          else setAutoTraderLossCount(c => c + 1);
+          
+          // Asynchronously log to the backend
+          fetch("/api/auto-trader/log", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              tradeId: newTrade.id,
+              timestamp: newTrade.time,
+              symbol: newTrade.symbol,
+              type: newTrade.type,
+              price: newTrade.price,
+              quantity: newTrade.quantity,
+              pnl: newTrade.pnl,
+              fee: feeAmount,
+              strategy: newTrade.strategy,
+              riskLevel: newTrade.riskLevel,
+              model: autoTraderModel,
+              allocatedCapital: allocated
+            })
+          }).catch(err => console.error("Failed to log trade to backend:", err));
+          
+          setAutoTraderLogs(prevLogs => [`[${new Date().toLocaleTimeString()}] Executed ${newTrade.type} on ${newTrade.symbol} at $${newTrade.price.toLocaleString()}. PnL: ${pnlAmount >= 0 ? '+' : '-'}$${Math.abs(pnlAmount).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})} (Fee: $${feeAmount.toFixed(2)})`, ...prevLogs].slice(0, 100));
+          
+          setAutoTraderPnl(current => {
+             const newPnl = current + pnlAmount;
+             const currentEquity = allocated + newPnl;
+             
+             // Check 20% drawdown kill switch
+             if (currentEquity <= allocated * 0.8) {
+               setTimeout(() => {
+                 setAutoTraderActive(false);
+                 addNotification("🚨 CRITICAL: 20% Max Drawdown Reached. AI Trader Halted to preserve capital.", "error");
+                 setAutoTraderLogs(prevLogs => [`[${new Date().toLocaleTimeString()}] 🚨 EMERGENCY STOP: 20% Drawdown reached. Trading halted.`, ...prevLogs].slice(0, 100));
+               }, 100);
+             }
+             
+             setAutoTraderPeakEquity(peak => {
+               const newPeak = Math.max(peak || allocated, currentEquity);
+               const dd = ((newPeak - currentEquity) / newPeak) * 100;
+               setAutoTraderDrawdown(dd);
+               return newPeak;
+             });
+             return newPnl;
+          });
           return [newTrade, ...prev].slice(0, 50);
         });
       }, 3000);
@@ -2118,6 +2211,27 @@ export default function App() {
       if (autoTraderTimer) clearInterval(autoTraderTimer);
     };
   }, [autoTraderActive, autoTraderRiskLevel, autoTraderAllocatedFunds, autoTraderModel, autoTraderStrategy]);
+
+  useEffect(() => {
+    let uptimeInterval: any;
+    if (autoTraderActive && autoTraderStartTime) {
+      uptimeInterval = setInterval(() => {
+        const diffMs = Date.now() - autoTraderStartTime;
+        const totalSeconds = Math.floor(diffMs / 1000);
+        const h = Math.floor(totalSeconds / 3600);
+        const m = Math.floor((totalSeconds % 3600) / 60);
+        const s = totalSeconds % 60;
+        setAutoTraderUptime(
+          `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`
+        );
+      }, 1000);
+    } else if (!autoTraderActive) {
+      // Don't reset if we want to show final time, but user might re-deploy
+    }
+    return () => {
+      if (uptimeInterval) clearInterval(uptimeInterval);
+    };
+  }, [autoTraderActive, autoTraderStartTime]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -3119,7 +3233,7 @@ export default function App() {
       <main className="w-full max-w-none px-6 mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         
         {/* Left Hand Sidebar Watchlist & Tools */}
-        {activeTab !== "papertrading" && (
+        {(activeTab !== "papertrading" && activeTab !== "auto_trader") && (
           <aside className="lg:col-span-3 flex flex-col gap-4">
           <div className="bg-[#0F1115] border border-gray-800 rounded p-4">
             <h3 className="text-xs uppercase tracking-wider text-gray-500 font-bold mb-3">Watchlist</h3>
@@ -6391,8 +6505,8 @@ export default function App() {
             })()}
 
             {activeTab === "auto_trader" && (
-              <div className="flex flex-col gap-6 -mt-2 animate-in slide-in-from-bottom-2 fade-in duration-300">
-                <div className="bg-[#0F1115] border border-gray-800 rounded-xl p-6 shadow-2xl relative overflow-hidden ring-1 ring-purple-500/20">
+              <div className="flex flex-col gap-6 -mt-8 animate-in slide-in-from-bottom-2 fade-in duration-300">
+                <div className="bg-[#0F1115] border border-gray-800 rounded-xl p-6 shadow-[0_0_40px_rgba(147,51,234,0.15)] relative overflow-hidden ring-1 ring-purple-500/30">
                   <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-purple-600 to-blue-600"></div>
                   
                   <div className="flex items-center justify-between mb-6">
@@ -6497,12 +6611,27 @@ export default function App() {
                       {autoTraderActive ? (
                         <button
                           onClick={() => {
+                            if (autoTraderTrades.length > 0 || autoTraderPnl !== 0) {
+                              const newSession = {
+                                id: Date.now(),
+                                startTime: autoTraderStartTime,
+                                endTime: Date.now(),
+                                uptime: autoTraderUptime,
+                                capital: autoTraderAllocatedFunds,
+                                pnl: autoTraderPnl,
+                                winCount: autoTraderWinCount,
+                                lossCount: autoTraderLossCount,
+                                trades: [...autoTraderTrades]
+                              };
+                              setAutoTraderSessions(prev => [newSession, ...prev]);
+                              addNotification("💾 Session logs saved successfully.", "success");
+                            }
                             setAutoTraderActive(false);
                             addNotification("🔴 AI Auto-Trader has been safely deactivated.", "warning");
                           }}
                           className="w-full py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg text-sm transition shadow-[0_0_15px_rgba(220,38,38,0.4)] uppercase"
                         >
-                          Stop Auto-Trader
+                          Stop Auto-Trader & Save Session
                         </button>
                       ) : (
                         <button
@@ -6512,8 +6641,19 @@ export default function App() {
                               addNotification("Please enter a valid allocation amount.", "warning");
                               return;
                             }
+                            // Reset state for new session
+                            setAutoTraderTrades([]);
+                            setAutoTraderPnl(0);
+                            setAutoTraderWinCount(0);
+                            setAutoTraderLossCount(0);
+                            setAutoTraderDrawdown(0);
+                            setAutoTraderPeakEquity(val);
+                            setAutoTraderUptime("00:00:00");
+                            setAutoTraderLogs([]);
+                            
                             setAutoTraderAllocatedFunds(val);
                             setAutoTraderActive(true);
+                            setAutoTraderStartTime(Date.now());
                             addNotification("🟢 AI Auto-Trader is now online and autonomously scanning markets.", "info");
                           }}
                           className="w-full py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-sm transition shadow-[0_0_15px_rgba(147,51,234,0.4)] uppercase"
@@ -6526,16 +6666,39 @@ export default function App() {
                     {/* Performance Metrics */}
                     <div className="md:col-span-2 grid grid-cols-2 gap-4">
                       <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-center">
-                        <div className="text-[10px] text-gray-400 font-mono uppercase mb-2">Total AI Capital</div>
+                        <div className="flex justify-between items-start mb-2">
+                          <div className="text-[10px] text-gray-400 font-mono uppercase">Total AI Capital</div>
+                          <div className="flex items-center gap-2">
+                            {autoTraderActive && (
+                              <div className="text-[10px] bg-purple-500/10 text-purple-400 px-2 py-0.5 rounded border border-purple-500/30 font-mono flex items-center gap-1">
+                                <Clock className="w-3 h-3" /> UPTIME: {autoTraderUptime}
+                              </div>
+                            )}
+                            <div className="text-[10px] bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded border border-blue-500/30 font-mono">ISOLATED</div>
+                          </div>
+                        </div>
                         <div className="text-3xl font-bold text-white font-mono">
-                          ${autoTraderAllocatedFunds.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          ${(autoTraderAllocatedFunds + autoTraderPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </div>
+                        <div className="text-[10px] text-gray-500 font-mono mt-2">
+                          Initial Allocation: ${autoTraderAllocatedFunds.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </div>
                       </div>
                       
                       <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-center relative overflow-hidden">
-                        <div className="text-[10px] text-gray-400 font-mono uppercase mb-2">Realized AI PnL</div>
+                        <div className="flex justify-between items-start mb-2">
+                          <div className="text-[10px] text-gray-400 font-mono uppercase">Realized AI PnL</div>
+                          <div className="text-[10px] bg-gray-800 text-gray-300 px-2 py-0.5 rounded border border-gray-700 font-mono">
+                            Max DD: -{autoTraderDrawdown.toFixed(2)}%
+                          </div>
+                        </div>
                         <div className={`text-3xl font-bold font-mono ${autoTraderPnl >= 0 ? "text-green-400" : "text-red-400"}`}>
                           {autoTraderPnl >= 0 ? "+" : "-"}${Math.abs(autoTraderPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </div>
+                        <div className="text-[10px] text-gray-500 font-mono mt-2 flex gap-3">
+                          <span className="text-green-400">Wins: {autoTraderWinCount}</span>
+                          <span className="text-red-400">Losses: {autoTraderLossCount}</span>
+                          <span className="text-blue-400">Rate: {autoTraderWinCount + autoTraderLossCount > 0 ? ((autoTraderWinCount / (autoTraderWinCount + autoTraderLossCount)) * 100).toFixed(1) : "0.0"}%</span>
                         </div>
                         {autoTraderPnl !== 0 && (
                           <div className={`absolute -bottom-4 -right-4 w-24 h-24 rounded-full blur-3xl opacity-20 ${autoTraderPnl >= 0 ? "bg-green-500" : "bg-red-500"}`}></div>
@@ -6559,17 +6722,24 @@ export default function App() {
                           <div className="space-y-2 max-h-40 overflow-y-auto pr-2 custom-scrollbar">
                             {autoTraderTrades.map((t, idx) => (
                               <div key={idx} className="flex items-center justify-between bg-[#0A0B0D] p-3 rounded border border-gray-800 text-xs font-mono">
-                                <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-3 w-1/4">
                                   <div className={`w-2 h-2 rounded-full ${t.type === "BUY" ? "bg-green-500" : "bg-red-500"}`}></div>
                                   <div>
                                     <div className="text-white font-bold">{t.symbol} <span className={t.type === "BUY" ? "text-green-400" : "text-red-400"}>{t.type}</span></div>
-                                    <div className="text-[10px] text-gray-500">{t.time}</div>
+                                    <div className="text-[10px] text-gray-500">{t.time} • {t.id}</div>
                                   </div>
                                 </div>
-                                <div className="text-right">
-                                  <div className="text-gray-300">Entry: ${t.price.toLocaleString()}</div>
-                                  <div className={t.pnl >= 0 ? "text-green-400" : "text-red-400"}>
-                                    {t.pnl >= 0 ? "+" : "-"}${Math.abs(t.pnl).toLocaleString()}
+                                <div className="w-1/4 text-left">
+                                  <div className="text-gray-300">Cap: ${(t.capitalUsed || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                  <div className="text-[10px] text-gray-500">Qty: {t.quantity?.toLocaleString(undefined, { maximumFractionDigits: 4 }) || "N/A"}</div>
+                                </div>
+                                <div className="w-1/4 text-left">
+                                  <div className="text-[10px] text-gray-400">In: ${t.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                  <div className="text-[10px] text-gray-400">Out: ${(t.exitPrice || t.price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                </div>
+                                <div className="w-1/4 text-right">
+                                  <div className={t.pnl >= 0 ? "text-green-400 font-bold" : "text-red-400 font-bold"}>
+                                    {t.pnl >= 0 ? "+" : "-"}${Math.abs(t.pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </div>
                                 </div>
                               </div>
@@ -6607,6 +6777,54 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+
+                {/* Historical Sessions Panel */}
+                {autoTraderSessions.length > 0 && (
+                  <div className="bg-[#0F1115] border border-gray-800 rounded-xl p-6 shadow-xl mt-2">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-sm font-bold text-gray-300 uppercase tracking-wider flex items-center gap-2">
+                        <History className="w-4 h-4 text-purple-400" /> Past AI Sessions
+                      </h3>
+                      <span className="text-[10px] text-gray-500 font-mono">Total Sessions: {autoTraderSessions.length}</span>
+                    </div>
+                    <div className="space-y-4">
+                      {autoTraderSessions.map((session, idx) => (
+                        <div key={idx} className="bg-[#14171C] border border-gray-800 rounded-lg p-4 font-mono text-xs">
+                          <div className="flex justify-between items-center mb-3">
+                            <div className="flex items-center gap-3">
+                              <span className="text-gray-400">{new Date(session.endTime).toLocaleString()}</span>
+                              <span className="bg-gray-800 text-gray-300 px-2 py-0.5 rounded text-[10px]">UPTIME: {session.uptime}</span>
+                            </div>
+                            <div className={`font-bold ${session.pnl >= 0 ? "text-green-400" : "text-red-400"}`}>
+                              PnL: {session.pnl >= 0 ? "+" : "-"}${Math.abs(session.pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                          
+                          <div className="grid grid-cols-4 gap-4 bg-[#0A0B0D] p-3 rounded border border-gray-800/50">
+                            <div>
+                              <div className="text-[9px] text-gray-500 mb-1 uppercase">Initial Capital</div>
+                              <div className="text-gray-300">${session.capital.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                            </div>
+                            <div>
+                              <div className="text-[9px] text-gray-500 mb-1 uppercase">Win Rate</div>
+                              <div className="text-gray-300">
+                                {session.winCount + session.lossCount > 0 ? ((session.winCount / (session.winCount + session.lossCount)) * 100).toFixed(1) : "0.0"}%
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[9px] text-gray-500 mb-1 uppercase">Total Trades</div>
+                              <div className="text-gray-300">{session.trades?.length || 0}</div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-[9px] text-gray-500 mb-1 uppercase">Ending Capital</div>
+                              <div className="text-white font-bold">${(session.capital + session.pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

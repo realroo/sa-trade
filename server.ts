@@ -570,6 +570,47 @@ async function generateContentWithRetry(ai: GoogleGenAI, params: any, retriesPer
 }
 
 // Prediction API Route
+// Array to act as a simple in-memory DB for trade logs
+const tradeLogsDB: any[] = [];
+
+// Endpoint to securely log AI Auto-Trader executions
+app.post("/api/auto-trader/log", async (req, res) => {
+  try {
+    const { 
+      tradeId, timestamp, symbol, type, price, quantity, 
+      pnl, strategy, riskLevel, model, allocatedCapital
+    } = req.body;
+    
+    // Strict validation
+    if (!tradeId || !symbol || !price || !quantity || !allocatedCapital) {
+      return res.status(400).json({ error: "Missing critical log parameters." });
+    }
+    
+    const newLog = {
+      id: tradeId,
+      timestamp,
+      symbol,
+      order_type: type,
+      execution_price: price,
+      quantity,
+      pnl,
+      strategy,
+      risk_level: riskLevel,
+      model_used: model,
+      allocated_capital_at_execution: allocatedCapital,
+      recorded_at: new Date().toISOString()
+    };
+    
+    tradeLogsDB.push(newLog);
+    
+    // In a real production setup, this would be written to a secure SQL database here.
+    res.json({ success: true, message: "Trade logged securely.", logId: tradeId });
+  } catch (err) {
+    console.error("Auto-Trader Log Error:", err);
+    res.status(500).json({ error: "Failed to persist trade log." });
+  }
+});
+
 app.post("/api/predict", async (req, res) => {
   const { 
     symbol, 

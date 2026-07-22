@@ -1,0 +1,21 @@
+{
+  "tableName": "ai_auto_trader_logs",
+  "columns": [
+    { "name": "id", "type": "VARCHAR(255)", "primaryKey": true },
+    { "name": "timestamp", "type": "TIMESTAMP", "nullable": false },
+    { "name": "symbol", "type": "VARCHAR(50)", "nullable": false },
+    { "name": "order_type", "type": "VARCHAR(10)", "nullable": false },
+    { "name": "execution_price", "type": "DECIMAL(18, 8)", "nullable": false },
+    { "name": "quantity", "type": "DECIMAL(18, 8)", "nullable": false },
+    { "name": "pnl", "type": "DECIMAL(18, 2)", "nullable": false },
+    { "name": "strategy", "type": "VARCHAR(100)", "nullable": false },
+    { "name": "risk_level", "type": "VARCHAR(20)", "nullable": false },
+    { "name": "model_used", "type": "VARCHAR(50)", "nullable": false },
+    { "name": "market", "type": "VARCHAR(50)", "nullable": false },
+    { "name": "allocated_capital_at_execution", "type": "DECIMAL(18, 2)", "nullable": false }
+  ],
+  "indexes": [
+    { "name": "idx_timestamp", "columns": ["timestamp"] },
+    { "name": "idx_symbol", "columns": ["symbol"] }
+  ]
+}
