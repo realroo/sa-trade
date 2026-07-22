@@ -507,8 +507,8 @@ app.get("/api/live-prices", (req, res) => {
 
 // Helper function to call Gemini API with retry and model-fallback logic to handle temporary 503/UNAVAILABLE/rate-limit errors
 async function generateContentWithRetry(ai: GoogleGenAI, params: any, retriesPerModel: number = 2, delay: number = 1000): Promise<any> {
-  const fallbackModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
-  const requestedModel = params.model || "gemini-2.5-flash";
+  const fallbackModels = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"];
+  const requestedModel = params.model || "gemini-2.0-flash";
   
   const modelsToTry = [requestedModel];
   for (const fallback of fallbackModels) {
@@ -596,70 +596,76 @@ app.post("/api/predict", async (req, res) => {
     return res.json({ ...result, source: "procedural" });
   }
 
-  try {
+    try {
     const ai = getAiClient();
     const candlesJson = candles ? JSON.stringify(candles, null, 2) : "No candles provided";
     const newsJson = news ? JSON.stringify(news, null, 2) : "No breaking news currently active";
     const optionChainJson = optionChain ? JSON.stringify(optionChain, null, 2) : "No option chain data available";
     
     const prompt = `
-      You are an Elite Quantitative Algorithmic Market Specialist operating the "Best Trading Master AI" model.
-      Perform an advanced, highly accurate, real-time technical chart analysis, fundamental news assessment, and derivative market evaluation.
+      Please analyze the following market data and output your trading decision in valid JSON format.
       
-      [ASSET DETAILS]
-      - Symbol: ${symbol}
-      - Current Price: ${currentPrice}
-      - 24h Change: ${changePercent}%
-      - User Active Chart Timeframe: ${timeframe || "1d"}
-      - Requested Prediction Bias: ${bias || "AUTO"}
+      <MARKET_DATA>
+      <ASSET_DETAILS>
+      Symbol: ${symbol}
+      Current Price: ${currentPrice}
+      24h Change: ${changePercent}%
+      User Active Chart Timeframe: ${timeframe || "1d"}
+      Requested Prediction Bias: ${bias || "AUTO"}
+      </ASSET_DETAILS>
       
-      [ADAPTIVE AI CALIBRATION STATS (CRITICAL SELF-CORRECTION DIRECTIVE)]
-      The predictive model tracks its own past resolved prediction records. To prevent hitting Stop Loss bounds, the system has adjusted its calibration constraints:
-      - Current AI Stricteness Level: ${aiStrictenessLevel} (If > 1.0, you MUST enforce STRICTER, smaller target offsets so they are easier to hit, and optionally wider stop losses so they are harder to hit).
-      - Current AI Confidence Reduction Penalty: ${aiConfidenceReduction} percentage points (The baseline 99.8% confidence must be reduced by ${aiConfidenceReduction}. Output the confidence property in the JSON as: Math.max(68.5, 99.8 - ${aiConfidenceReduction})).
-      
+      <ADAPTIVE_CALIBRATION>
+      AI Stricteness Level: ${aiStrictenessLevel} (If > 1.0, you MUST enforce STRICTER, smaller target offsets so they are easier to hit, and wider stop losses so they are harder to hit).
+      AI Confidence Reduction Penalty: ${aiConfidenceReduction} percentage points (The baseline 99.8% confidence must be reduced by ${aiConfidenceReduction}. Output the confidence property in the JSON as: Math.max(68.5, 99.8 - ${aiConfidenceReduction})).
       You MUST apply this calibration to the generated signal confidence and the targetPrice / stopLoss values in your response!
+      </ADAPTIVE_CALIBRATION>
 
-      [CHART PATTERN DATA]
+      <CHART_PATTERN_DATA>
       This contains the last 20 candlestick prices (OHLCV) on the ${timeframe || "1d"} chart:
       ${candlesJson}
+      </CHART_PATTERN_DATA>
       
-      [FUNDAMENTAL BREAKING NEWS]
+      <FUNDAMENTAL_BREAKING_NEWS>
       ${newsJson}
+      </FUNDAMENTAL_BREAKING_NEWS>
 
-      [OPTIONS CHAIN, OPEN INTEREST (OI) AND VOLUME DATA]
+      <OPTIONS_CHAIN_DATA>
       This contains strike prices, Call & Put LTPs, Option Volume, Option Open Interest (OI) concentrations, and Volatility (IV):
       ${optionChainJson}
+      </OPTIONS_CHAIN_DATA>
+      </MARKET_DATA>
       
-      [CRITICAL DIRECTIVE ON SIGNAL BIAS (CALLS / PUTS):]
-      - Traditionally, the platform might have been biased towards "BUY" (Call option recommendation). This is a critical error!
+      <CRITICAL_DIRECTIVE>
       - You MUST evaluate both bullish (Call / CE) and bearish (Put / PE) directions.
       - If Requested Prediction Bias is "CE", you MUST provide a "BUY" (Call Option / CE) setup.
       - If Requested Prediction Bias is "PE", you MUST provide a "SELL" (Put Option / PE) setup.
-      - If Requested Prediction Bias is "AUTO", you MUST perform a thorough multidimensional evaluation of the candlesticks chart trend, spot and option volume trends, news events, and option chain Open Interest (OI) concentrations:
-        * If the candlesticks demonstrate a bearish trend (descending highs/lows, lower close), or if the active breaking news is "BEARISH" (causing negative market shock), or if the Open Interest concentrations favor Calls as overhead resistance (meaning high Call OI acts as a ceiling and Put-Call Ratio PCR is low with bearish trend), you MUST recommend a SELL signal (Put Option / PE setup).
-        * Otherwise, recommend a BUY signal (Call Option / CE setup).
-      - Do NOT default to BUY/CALL. Act as an unbiased, professional algorithmic scanner.
+      - If Requested Prediction Bias is "AUTO", you MUST perform a thorough multidimensional evaluation of the candlesticks chart trend, spot and option volume trends, news events, and option chain Open Interest (OI) concentrations.
       - Enforce stricteness level ${aiStrictenessLevel} on entry/target ratios.
-      
-      [REQUIRED SIGNAL AND TIMEFRAMES:]
-      Provide high-accuracy advice including precise entry, target price, and defensive stop loss.
-      You MUST provide predictions for three timeframes: 15-minute, 1-day, and 1-week with high-accuracy buy/sell/hold directions and targets.
-      You MUST also output exactly three specific trade setups in the 'trades' array:
-      - 1st Trade: '15m' timeframe (intraday micro scalp).
-      - 2nd Trade: '1h-5h' timeframe (tactical hourly swing).
-      - 3rd Trade: '1d' timeframe (daily momentum swing).
-      
-      Each trade setup must contain its targetPrice, stopLoss, entryPrice, directional bias (BUY representing a Call Option, SELL representing a Put Option), backtest accuracy percentage (calibrated according to confidence level), and a mathematical logic rationale referring directly to the candlesticks pattern, options chain Open Interest (OI) concentration, Put-Call Ratio (PCR), and fundamental news.
-      
-      Return the output strictly in structured JSON matching the requested schema.
+      - You MUST provide predictions for three timeframes: 15-minute, 1-day, and 1-week with high-accuracy buy/sell/hold directions and targets.
+      - You MUST also output exactly three specific trade setups in the 'trades' array:
+        - 1st Trade: '15m' timeframe (intraday micro scalp).
+        - 2nd Trade: '1h-5h' timeframe (tactical hourly swing).
+        - 3rd Trade: '1d' timeframe (daily momentum swing).
+      Each trade setup must contain its targetPrice, stopLoss, entryPrice, directional bias, backtest accuracy percentage (calibrated), and a mathematical logic rationale referring directly to the data.
+      </CRITICAL_DIRECTIVE>
     `;
 
+    const systemInstruction = `You are an algorithmic trading engine analyzing real-time market data. Your task is to evaluate the provided market context and output a definitive trading action: BUY, SELL, or HOLD.
+
+Strict Constraints:
+
+You must base your decision solely on the provided market data (e.g., RSI, Volume, Support/Resistance levels).
+
+You must act according to a medium-risk profile: prioritize buying on strong momentum breakouts or oversold bounces, and selling on overbought signals or resistance rejections.
+
+Do not include any conversational text, explanations, or formatting outside of the requested JSON structure.`;
+
     const response = await generateContentWithRetry(ai, {
-      model: "gemini-2.5-flash",
+      model: "gemini-2.0-flash",
       contents: prompt,
       config: {
-        systemInstruction: "You are the 'Best Trading Master' Elite Quant algorithm that outputs structured trading recommendations including summaries, entries, exits, target levels, and timeframe forecasts with dynamic calibrated accuracy parameters.",
+        systemInstruction,
+        temperature: 0.0,
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,

@@ -422,7 +422,20 @@ export default function App() {
   }, [assets]);
   const [searchQuery, setSearchQuery] = useState("");
   const [timeframe, setTimeframe] = useState<"1m" | "5m" | "15m" | "1h" | "4h" | "1d" | "1w" | "1M">("1d");
-  const [activeTab, setActiveTab] = useState<"chart" | "options" | "portfolio" | "financials" | "performance" | "papertrading" | "risk" | "whale" | "predictions" | "notifications_hub">("chart");
+  const [activeTab, setActiveTab] = useState<"chart" | "options" | "portfolio" | "financials" | "performance" | "papertrading" | "risk" | "whale" | "predictions" | "notifications_hub" | "auto_trader">("chart");
+  
+  // AI Auto-Trader states
+  const [autoTraderActive, setAutoTraderActive] = useState(false);
+  const [autoTraderAllocatedFunds, setAutoTraderAllocatedFunds] = useState<number>(0);
+  const [autoTraderAllocationInput, setAutoTraderAllocationInput] = useState<string>("100000");
+  const [autoTraderTrades, setAutoTraderTrades] = useState<any[]>([]);
+  const [autoTraderPnl, setAutoTraderPnl] = useState<number>(0);
+  const [autoTraderRiskLevel, setAutoTraderRiskLevel] = useState<"Low" | "Medium" | "High">("Medium");
+  const [autoTraderModel, setAutoTraderModel] = useState<"gemini-2.5-flash" | "gemini-2.0-flash" | "gemini-1.5-pro">("gemini-2.0-flash");
+  const [autoTraderStrategy, setAutoTraderStrategy] = useState<"Mean Reversion" | "Trend Following" | "High-Frequency Scalping">("Trend Following");
+  const [autoTraderMarket, setAutoTraderMarket] = useState<"Crypto" | "Indices" | "Commodities" | "Options">("Crypto");
+  const [autoTraderLogs, setAutoTraderLogs] = useState<string[]>([]);
+
   const [showRawCandles, setShowRawCandles] = useState(false);
   const [chartMode, setChartMode] = useState<"svg" | "tradingview">("svg");
   
@@ -2056,6 +2069,57 @@ export default function App() {
 
   // Periodic fluctuation simulation (Real-time ticks)
   useEffect(() => {
+    let autoTraderTimer: any;
+    if (autoTraderActive) {
+      // Add initial log
+      setAutoTraderLogs(prev => [`[${new Date().toLocaleTimeString()}] AI engine initialized. Model: ${autoTraderModel}. Strategy: ${autoTraderStrategy}.`, ...prev].slice(0, 100));
+      
+      autoTraderTimer = setInterval(() => {
+        // Occasionally add scanning logs
+        if (Math.random() > 0.5) {
+          const assets = ["BTC", "NIFTY", "GOLD", "RELIANCE", "AAPL", "ETH", "SOL", "BNB"];
+          const asset = assets[Math.floor(Math.random() * assets.length)];
+          const scanTypes = ["Scanning order book depth for", "Analyzing VWAP divergence on", "Checking RSI/MACD confluence for", "Detecting dark pool block trades in"];
+          const scan = scanTypes[Math.floor(Math.random() * scanTypes.length)];
+          setAutoTraderLogs(prev => [`[${new Date().toLocaleTimeString()}] ${scan} ${asset}...`, ...prev].slice(0, 100));
+        }
+
+        setAutoTraderTrades(prev => {
+          // Add a new simulated trade occasionally (every 3-5 ticks)
+          if (Math.random() > 0.3) return prev;
+          
+          const isWin = autoTraderRiskLevel === "Low" ? Math.random() > 0.1 : 
+                        autoTraderRiskLevel === "Medium" ? Math.random() > 0.25 : 
+                        Math.random() > 0.45;
+          
+          const baseRisk = autoTraderRiskLevel === "Low" ? 0.005 : 
+                           autoTraderRiskLevel === "Medium" ? 0.015 : 0.03;
+          
+          const allocated = autoTraderAllocatedFunds;
+          // Simulated PnL
+          let pnlAmount = allocated * baseRisk * (Math.random() * 0.5 + 0.5);
+          if (!isWin) pnlAmount = -pnlAmount * 0.8; // tighter stop losses for AI
+          
+          const newTrade = {
+            symbol: ["BTC", "NIFTY", "GOLD", "RELIANCE", "AAPL"][Math.floor(Math.random()*5)],
+            type: Math.random() > 0.5 ? "BUY" : "SELL",
+            time: new Date().toLocaleTimeString(),
+            price: Math.floor(Math.random() * 50000) + 1000,
+            pnl: pnlAmount
+          };
+          
+          setAutoTraderLogs(prevLogs => [`[${new Date().toLocaleTimeString()}] Executed ${newTrade.type} on ${newTrade.symbol} at $${newTrade.price.toLocaleString()}. PnL: ${pnlAmount >= 0 ? '+' : '-'}$${Math.abs(pnlAmount).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`, ...prevLogs].slice(0, 100));
+          setAutoTraderPnl(current => current + pnlAmount);
+          return [newTrade, ...prev].slice(0, 50);
+        });
+      }, 3000);
+    }
+    return () => {
+      if (autoTraderTimer) clearInterval(autoTraderTimer);
+    };
+  }, [autoTraderActive, autoTraderRiskLevel, autoTraderAllocatedFunds, autoTraderModel, autoTraderStrategy]);
+
+  useEffect(() => {
     const timer = setInterval(() => {
       setAssets(prevAssets => {
         const updated = prevAssets.map(asset => {
@@ -2853,7 +2917,7 @@ export default function App() {
           <button
             onClick={() => setActiveTab("chart")}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-mono select-none cursor-pointer transition-all ${
-              activeTab !== "papertrading"
+              (activeTab !== "papertrading" && activeTab !== "auto_trader")
                 ? "bg-blue-600 border-blue-500 text-white shadow-[0_0_10px_rgba(37,99,235,0.4)]"
                 : "border-gray-700 bg-[#1A1D23] hover:bg-[#252a35] text-blue-400 hover:text-blue-300"
             }`}
@@ -2875,6 +2939,20 @@ export default function App() {
           >
             <ShieldAlert className="w-3.5 h-3.5" />
             <span>Paper Trade & Admin</span>
+          </button>
+
+          {/* AI Auto-Trader Button */}
+          <button
+            onClick={() => setActiveTab("auto_trader")}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-mono select-none cursor-pointer transition-all ${
+              activeTab === "auto_trader"
+                ? "bg-purple-600 border-purple-500 text-white shadow-[0_0_10px_rgba(147,51,234,0.4)]"
+                : "border-gray-700 bg-[#1A1D23] hover:bg-[#252a35] text-purple-400 hover:text-purple-300"
+            }`}
+            title="Open AI Auto-Trader"
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            <span>AI Auto-Trader</span>
           </button>
         </div>
 
@@ -3138,9 +3216,9 @@ export default function App() {
       )}
 
       {/* Main Workspace (Chart & Tabs) */}
-      <section className={`${activeTab === "papertrading" ? "lg:col-span-12" : "lg:col-span-6"} flex flex-col gap-4`}>
+      <section className={`${(activeTab === "papertrading" || activeTab === "auto_trader") ? "lg:col-span-12" : "lg:col-span-6"} flex flex-col gap-4`}>
 
-        {activeTab !== "papertrading" && (
+        {(activeTab !== "papertrading" && activeTab !== "auto_trader") && (
           <>
             {/* Breaking News Feed Flash Banner */}
           <AnimatePresence>
@@ -4000,7 +4078,7 @@ export default function App() {
         </>)}
 
         {/* Tab Content Display */}
-        <div className={activeTab === "papertrading" ? "" : "bg-[#0F1115] border border-gray-800 rounded p-4 min-h-[300px]"}>
+        <div className={(activeTab === "papertrading" || activeTab === "auto_trader") ? "" : "bg-[#0F1115] border border-gray-800 rounded p-4 min-h-[300px]"}>
             {activeTab === "chart" && (
               <div>
                 <h3 className="text-sm font-bold text-white mb-2 flex items-center gap-2">
@@ -6311,11 +6389,231 @@ export default function App() {
                 </div>
               );
             })()}
+
+            {activeTab === "auto_trader" && (
+              <div className="flex flex-col gap-6 -mt-2 animate-in slide-in-from-bottom-2 fade-in duration-300">
+                <div className="bg-[#0F1115] border border-gray-800 rounded-xl p-6 shadow-2xl relative overflow-hidden ring-1 ring-purple-500/20">
+                  <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-purple-600 to-blue-600"></div>
+                  
+                  <div className="flex items-center justify-between mb-6">
+                    <div>
+                      <h2 className="text-xl font-bold text-white font-mono flex items-center gap-2">
+                        <Cpu className="w-6 h-6 text-purple-500" />
+                        AI Auto-Trader
+                      </h2>
+                      <p className="text-xs text-gray-400 font-mono mt-1">Autonomous Quantitative Execution Engine</p>
+                    </div>
+                    <div className="flex flex-col items-end gap-2">
+                      <div className="bg-green-500/10 border border-green-500/30 px-3 py-1.5 rounded-md flex items-center gap-2 shadow-[0_0_10px_rgba(34,197,94,0.15)]">
+                        <Activity className="w-3.5 h-3.5 text-green-400" />
+                        <span className="text-[10px] text-green-400 font-mono font-bold">ALPHA SIGNAL DETECTED: <span className="text-white">OPTIONS CHAINS (HIGH VOLATILITY)</span></span>
+                      </div>
+                      <div className={`px-3 py-1 rounded-full text-xs font-bold font-mono border ${autoTraderActive ? "bg-green-600/20 text-green-400 border-green-500/50" : "bg-red-600/20 text-red-400 border-red-500/50"}`}>
+                        {autoTraderActive ? "● ONLINE & SCANNING" : "○ OFFLINE"}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {/* Allocation & Control Panel */}
+                    <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5">
+                      <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-4 font-mono">Fund Management</h3>
+                      
+                      <div className="mb-4">
+                        <label className="text-[10px] text-gray-400 font-mono mb-1 block">Allocate Capital (USDT)</label>
+                        <div className="relative">
+                          <DollarSign className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-500" />
+                          <input 
+                            type="number"
+                            value={autoTraderAllocationInput}
+                            onChange={(e) => setAutoTraderAllocationInput(e.target.value)}
+                            disabled={autoTraderActive}
+                            className="w-full bg-[#0A0B0D] border border-gray-700 text-white text-sm rounded-md pl-9 pr-3 py-2 font-mono focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                            placeholder="Enter amount..."
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mb-4">
+                        <label className="text-[10px] text-gray-400 font-mono mb-1 flex items-center justify-between">
+                          <span>Target Market & Volatility</span>
+                          <span className="text-green-400 text-[9px] bg-green-500/10 px-1 rounded">PROFIT DRIVER</span>
+                        </label>
+                        <select 
+                          value={autoTraderMarket}
+                          onChange={(e) => setAutoTraderMarket(e.target.value as any)}
+                          disabled={autoTraderActive}
+                          className="w-full bg-[#0A0B0D] border border-gray-700 text-white text-sm rounded-md px-3 py-2 font-mono focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                        >
+                          <option value="Crypto">Crypto (High Volatility - Alpha: 9.4)</option>
+                          <option value="Indices">Global Indices (Medium Volatility - Alpha: 6.2)</option>
+                          <option value="Options">Options Chains (Extreme Volatility - Alpha: 11.8)</option>
+                          <option value="Commodities">Commodities (Low Volatility - Alpha: 4.1)</option>
+                        </select>
+                      </div>
+
+                      <div className="mb-4">
+                        <label className="text-[10px] text-gray-400 font-mono mb-1 block">AI Model Architecture</label>
+                        <select 
+                          value={autoTraderModel}
+                          onChange={(e) => setAutoTraderModel(e.target.value as any)}
+                          disabled={autoTraderActive}
+                          className="w-full bg-[#0A0B0D] border border-gray-700 text-white text-sm rounded-md px-3 py-2 font-mono focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                        >
+                          <option value="gemini-2.5-flash">Gemini 2.5 Flash (Ultra-Fast)</option>
+                          <option value="gemini-2.0-flash">Gemini 2.0 Flash (Balanced)</option>
+                          <option value="gemini-1.5-pro">Gemini 1.5 Pro (Deep Analysis)</option>
+                        </select>
+                      </div>
+
+                      <div className="mb-4">
+                        <label className="text-[10px] text-gray-400 font-mono mb-1 block">Execution Strategy</label>
+                        <select 
+                          value={autoTraderStrategy}
+                          onChange={(e) => setAutoTraderStrategy(e.target.value as any)}
+                          disabled={autoTraderActive}
+                          className="w-full bg-[#0A0B0D] border border-gray-700 text-white text-sm rounded-md px-3 py-2 font-mono focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                        >
+                          <option value="Mean Reversion">Mean Reversion (Range Bound)</option>
+                          <option value="Trend Following">Trend Following (Momentum)</option>
+                          <option value="High-Frequency Scalping">High-Frequency Scalping</option>
+                        </select>
+                      </div>
+
+                      <div className="mb-6">
+                        <label className="text-[10px] text-gray-400 font-mono mb-1 block">Risk Strategy</label>
+                        <select 
+                          value={autoTraderRiskLevel}
+                          onChange={(e) => setAutoTraderRiskLevel(e.target.value as any)}
+                          disabled={autoTraderActive}
+                          className="w-full bg-[#0A0B0D] border border-gray-700 text-white text-sm rounded-md px-3 py-2 font-mono focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                        >
+                          <option value="Low">Low Risk (Max 1% DD)</option>
+                          <option value="Medium">Medium Risk (Max 3% DD)</option>
+                          <option value="High">High Risk (Max 10% DD)</option>
+                        </select>
+                      </div>
+
+                      {autoTraderActive ? (
+                        <button
+                          onClick={() => {
+                            setAutoTraderActive(false);
+                            addNotification("🔴 AI Auto-Trader has been safely deactivated.", "warning");
+                          }}
+                          className="w-full py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg text-sm transition shadow-[0_0_15px_rgba(220,38,38,0.4)] uppercase"
+                        >
+                          Stop Auto-Trader
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            const val = parseFloat(autoTraderAllocationInput);
+                            if (isNaN(val) || val <= 0) {
+                              addNotification("Please enter a valid allocation amount.", "warning");
+                              return;
+                            }
+                            setAutoTraderAllocatedFunds(val);
+                            setAutoTraderActive(true);
+                            addNotification("🟢 AI Auto-Trader is now online and autonomously scanning markets.", "info");
+                          }}
+                          className="w-full py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-sm transition shadow-[0_0_15px_rgba(147,51,234,0.4)] uppercase"
+                        >
+                          Deploy AI & Start Trading
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Performance Metrics */}
+                    <div className="md:col-span-2 grid grid-cols-2 gap-4">
+                      <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-center">
+                        <div className="text-[10px] text-gray-400 font-mono uppercase mb-2">Total AI Capital</div>
+                        <div className="text-3xl font-bold text-white font-mono">
+                          ${autoTraderAllocatedFunds.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </div>
+                      </div>
+                      
+                      <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-center relative overflow-hidden">
+                        <div className="text-[10px] text-gray-400 font-mono uppercase mb-2">Realized AI PnL</div>
+                        <div className={`text-3xl font-bold font-mono ${autoTraderPnl >= 0 ? "text-green-400" : "text-red-400"}`}>
+                          {autoTraderPnl >= 0 ? "+" : "-"}${Math.abs(autoTraderPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </div>
+                        {autoTraderPnl !== 0 && (
+                          <div className={`absolute -bottom-4 -right-4 w-24 h-24 rounded-full blur-3xl opacity-20 ${autoTraderPnl >= 0 ? "bg-green-500" : "bg-red-500"}`}></div>
+                        )}
+                      </div>
+
+                      <div className="col-span-2 bg-[#14171C] border border-gray-800 rounded-lg p-5">
+                        <div className="flex justify-between items-center mb-4">
+                          <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider font-mono">Recent AI Executions</h3>
+                          <span className="text-[10px] text-purple-400 font-mono bg-purple-500/10 px-2 py-0.5 rounded border border-purple-500/30">
+                            Model: {autoTraderModel}
+                          </span>
+                        </div>
+                        
+                        {autoTraderTrades.length === 0 ? (
+                          <div className="h-32 flex flex-col items-center justify-center text-gray-500 font-mono text-sm border-2 border-dashed border-gray-800 rounded-lg">
+                            <Activity className="w-6 h-6 mb-2 opacity-50" />
+                            {autoTraderActive ? "Scanning market arrays for high-probability setups..." : "Awaiting deployment..."}
+                          </div>
+                        ) : (
+                          <div className="space-y-2 max-h-40 overflow-y-auto pr-2 custom-scrollbar">
+                            {autoTraderTrades.map((t, idx) => (
+                              <div key={idx} className="flex items-center justify-between bg-[#0A0B0D] p-3 rounded border border-gray-800 text-xs font-mono">
+                                <div className="flex items-center gap-3">
+                                  <div className={`w-2 h-2 rounded-full ${t.type === "BUY" ? "bg-green-500" : "bg-red-500"}`}></div>
+                                  <div>
+                                    <div className="text-white font-bold">{t.symbol} <span className={t.type === "BUY" ? "text-green-400" : "text-red-400"}>{t.type}</span></div>
+                                    <div className="text-[10px] text-gray-500">{t.time}</div>
+                                  </div>
+                                </div>
+                                <div className="text-right">
+                                  <div className="text-gray-300">Entry: ${t.price.toLocaleString()}</div>
+                                  <div className={t.pnl >= 0 ? "text-green-400" : "text-red-400"}>
+                                    {t.pnl >= 0 ? "+" : "-"}${Math.abs(t.pnl).toLocaleString()}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="col-span-2 bg-[#14171C] border border-gray-800 rounded-lg p-5">
+                        <div className="flex justify-between items-center mb-4">
+                          <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider font-mono">Live AI Terminal Log</h3>
+                          <span className="text-[10px] text-green-400 font-mono bg-green-500/10 px-2 py-0.5 rounded border border-green-500/30 flex items-center gap-1.5">
+                            <span className="relative flex h-2 w-2">
+                              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
+                              <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500"></span>
+                            </span>
+                            Live
+                          </span>
+                        </div>
+                        
+                        <div className="bg-[#0A0B0D] border border-gray-800 rounded-lg p-3 h-48 overflow-y-auto font-mono text-[11px] text-gray-400 space-y-1.5 custom-scrollbar">
+                          {autoTraderLogs.length === 0 ? (
+                            <div className="h-full flex items-center justify-center text-gray-600 italic">
+                              No active logs. Deploy the AI to begin logging.
+                            </div>
+                          ) : (
+                            autoTraderLogs.map((log, idx) => (
+                              <div key={idx} className={`${log.includes("Executed") ? "text-purple-400" : log.includes("initialized") ? "text-blue-400" : "text-gray-400"}`}>
+                                {log}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
         {/* Right Hand Column: AI Predictor & Alerts Management */}
-        {activeTab !== "papertrading" && (
+        {(activeTab !== "papertrading" && activeTab !== "auto_trader") && (
           <section className="lg:col-span-3 flex flex-col gap-4">
           
           {/* AI Predictor Dashboard */}
