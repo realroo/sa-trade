@@ -25,6 +25,7 @@ interface RiskAnalyticsProps {
   demoBalance: number;
   selectedAsset: StockAsset;
   assets: StockAsset[];
+  riskExposure?: number; // streamed via WS
 }
 
 export const RiskAnalytics: React.FC<RiskAnalyticsProps> = ({
@@ -32,6 +33,7 @@ export const RiskAnalytics: React.FC<RiskAnalyticsProps> = ({
   demoBalance,
   selectedAsset,
   assets,
+  riskExposure = 0,
 }) => {
   // Shock simulation state (percentage change of market)
   const [marketShock, setMarketShock] = useState<number>(0);
@@ -254,6 +256,18 @@ export const RiskAnalytics: React.FC<RiskAnalyticsProps> = ({
           </div>
           <p className="text-[10px] text-gray-500 mt-2 font-sans">
             Total active paper capital available for margin trading.
+          </p>
+        </div>
+        
+        <div className="bg-[#0F1115] border border-gray-800/80 p-4 rounded-lg flex flex-col justify-between border-l-2 border-l-red-500/50">
+          <div>
+            <div className="text-[10px] text-gray-500 uppercase font-bold font-mono">Live Risk Exposure</div>
+            <div className="text-lg font-bold font-mono text-orange-400 mt-1 animate-pulse">
+              ₹{riskExposure.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+          </div>
+          <p className="text-[10px] text-gray-500 mt-2 font-sans">
+            Real-time capital currently deployed across all active high-frequency trades.
           </p>
         </div>
       </div>

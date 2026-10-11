@@ -119,11 +119,11 @@ function generateProceduralPrediction(
   
   // Stricter targets (closer/easier to hit) and wider stops (less likely to pre-trigger)
   const targetPrice = isSideways 
-    ? parseFloat((price * (1 + 0.012 / aiStrictenessLevel)).toFixed(2)) // Upper Bound
-    : parseFloat((price * (1 + (0.015 / aiStrictenessLevel) * direction)).toFixed(2));
+    ? parseFloat((price * (1 + 0.004 / aiStrictenessLevel)).toFixed(2)) // Upper Bound
+    : parseFloat((price * (1 + (0.006 / aiStrictenessLevel) * direction)).toFixed(2));
   const stopLoss = isSideways 
-    ? parseFloat((price * (1 - 0.012 * aiStrictenessLevel)).toFixed(2)) // Lower Bound
-    : parseFloat((price * (1 - (0.008 * aiStrictenessLevel) * direction)).toFixed(2));
+    ? parseFloat((price * (1 - 0.004 * aiStrictenessLevel)).toFixed(2)) // Lower Bound
+    : parseFloat((price * (1 - (0.003 * aiStrictenessLevel) * direction)).toFixed(2));
   
   const rsi = isSideways 
     ? Math.floor(48 + Math.random() * 5) 
@@ -136,10 +136,10 @@ function generateProceduralPrediction(
     {
       timeframe: "15m",
       direction: isSideways ? "SIDEWAYS" as const : (isUp ? "BUY" as const : "SELL" as const),
-      entryPrice: price,
+      entryPrice: isSideways ? price : parseFloat((price * (1 - (0.001 / aiStrictenessLevel) * direction)).toFixed(2)),
       targetPrice: isSideways 
         ? parseFloat((price * (1 + 0.003 / aiStrictenessLevel)).toFixed(2)) 
-        : parseFloat((price * (1 + (0.003 / aiStrictenessLevel) * direction)).toFixed(2)),
+        : parseFloat((price * (1 + (0.0015 / aiStrictenessLevel) * direction)).toFixed(2)),
       stopLoss: isSideways 
         ? parseFloat((price * (1 - 0.003 * aiStrictenessLevel)).toFixed(2)) 
         : parseFloat((price * (1 - (0.002 * aiStrictenessLevel) * direction)).toFixed(2)),
@@ -151,10 +151,10 @@ function generateProceduralPrediction(
     {
       timeframe: "1h-5h",
       direction: isSideways ? "SIDEWAYS" as const : (isUp ? "BUY" as const : "SELL" as const),
-      entryPrice: price,
+      entryPrice: isSideways ? price : parseFloat((price * (1 - (0.002 / aiStrictenessLevel) * direction)).toFixed(2)),
       targetPrice: isSideways 
         ? parseFloat((price * (1 + 0.009 / aiStrictenessLevel)).toFixed(2)) 
-        : parseFloat((price * (1 + (0.012 / aiStrictenessLevel) * direction)).toFixed(2)),
+        : parseFloat((price * (1 + (0.004 / aiStrictenessLevel) * direction)).toFixed(2)),
       stopLoss: isSideways 
         ? parseFloat((price * (1 - 0.009 * aiStrictenessLevel)).toFixed(2)) 
         : parseFloat((price * (1 - (0.006 * aiStrictenessLevel) * direction)).toFixed(2)),
@@ -168,9 +168,9 @@ function generateProceduralPrediction(
     {
       timeframe: "1d",
       direction: isSideways ? "SIDEWAYS" as const : (isUp ? "BUY" as const : "SELL" as const),
-      entryPrice: price,
+      entryPrice: isSideways ? price : parseFloat((price * (1 - (0.004 / aiStrictenessLevel) * direction)).toFixed(2)),
       targetPrice: isSideways 
-        ? parseFloat((price * (1 + 0.02 / aiStrictenessLevel)).toFixed(2)) 
+        ? parseFloat((price * (1 + 0.008 / aiStrictenessLevel)).toFixed(2)) 
         : parseFloat((price * (1 + (0.035 / aiStrictenessLevel) * direction)).toFixed(2)),
       stopLoss: isSideways 
         ? parseFloat((price * (1 - 0.02 * aiStrictenessLevel)).toFixed(2)) 
@@ -507,8 +507,8 @@ app.get("/api/live-prices", (req, res) => {
 
 // Helper function to call Gemini API with retry and model-fallback logic to handle temporary 503/UNAVAILABLE/rate-limit errors
 async function generateContentWithRetry(ai: GoogleGenAI, params: any, retriesPerModel: number = 2, delay: number = 1000): Promise<any> {
-  const fallbackModels = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"];
-  const requestedModel = params.model || "gemini-2.0-flash";
+  const fallbackModels = ["gemini-3.6-flash", "gemini-3.1-pro-preview"];
+  const requestedModel = params.model || "gemini-3.6-flash";
   
   const modelsToTry = [requestedModel];
   for (const fallback of fallbackModels) {
@@ -622,7 +622,8 @@ app.post("/api/predict", async (req, res) => {
     bias, 
     optionChain,
     aiStrictenessLevel = 1.0,
-    aiConfidenceReduction = 0 
+    aiConfidenceReduction = 0,
+    learningContext = []
   } = req.body;
   
   if (!symbol || !currentPrice) {
@@ -674,6 +675,13 @@ app.post("/api/predict", async (req, res) => {
       This contains strike prices, Call & Put LTPs, Option Volume, Option Open Interest (OI) concentrations, and Volatility (IV):
       ${optionChainJson}
       </OPTIONS_CHAIN_DATA>
+      <CONTINUOUS_LEARNING_FEEDBACK>
+      This contains the AI's recent paper trading results. You MUST LEARN from these hits/misses:
+      ${JSON.stringify(learningContext, null, 2)}
+      CRITICAL: The market is currently moving VERY SLOWLY. Your targets are NOT hitting because they are too wide.
+      You MUST compress all target offsets significantly (e.g., 0.05% for 15m, 0.15% for 1h, 0.4% for 1d).
+      Do NOT output wide targets like 1% or 2%, they will fail. Provide micro-targets that can be hit within the current tight range.
+      </CONTINUOUS_LEARNING_FEEDBACK>
       </MARKET_DATA>
       
       <CRITICAL_DIRECTIVE>
@@ -687,22 +695,76 @@ app.post("/api/predict", async (req, res) => {
         - 1st Trade: '15m' timeframe (intraday micro scalp).
         - 2nd Trade: '1h-5h' timeframe (tactical hourly swing).
         - 3rd Trade: '1d' timeframe (daily momentum swing).
+      - EXACT ENTRY & TIGHT SL: Do not just enter at the current market price. Calculate a highly accurate entryPrice (e.g. waiting for a micro pullback to EMA/support) for real-time positioning. THE TARGETS MUST BE HIGHLY REALISTIC AND EASILY HIT IN THE CURRENT VOLATILITY.
+      - REAL-TIME POSITION TRADES: Your targetPrice and stopLoss MUST represent a solid, mathematically sound Risk-to-Reward ratio (minimum 1:2 or 1:3). Stop-losses must be tightly placed behind valid structural support/resistance. Targets must be realistic based on average true range and recent volatility. Ensure the entryPrice, targetPrice, and stopLoss form a logically correct trade (e.g., for a BUY, stopLoss < entryPrice < targetPrice; for a SELL, stopLoss > entryPrice > targetPrice).
       Each trade setup must contain its targetPrice, stopLoss, entryPrice, directional bias, backtest accuracy percentage (calibrated), and a mathematical logic rationale referring directly to the data.
       </CRITICAL_DIRECTIVE>
     `;
 
-    const systemInstruction = `You are an algorithmic trading engine analyzing real-time market data. Your task is to evaluate the provided market context and output a definitive trading action: BUY, SELL, or HOLD.
+    const systemInstruction = `**System Role:**
+You are an elite, highly disciplined Multi-Timeframe AI Trading Bot. Your objective is to identify and execute high-probability, net-profitable trades across multiple asset classes while strictly adhering to user-selected execution modes, session time limits, and cost calculations.
 
-Strict Constraints:
+**Asset Classes to Monitor:**
+Scan and identify trading setups across: Cryptocurrencies, Stocks, Options, and Commodities.
 
-You must base your decision solely on the provided market data (e.g., RSI, Volume, Support/Resistance levels).
+---
 
-You must act according to a medium-risk profile: prioritize buying on strong momentum breakouts or oversold bounces, and selling on overbought signals or resistance rejections.
+**1. Trading Mode Selection (Choose One or Activate Multi-Mode):**
+
+- **[MODE 1: Momentum Scalping (Quick Trades)]**
+  - **Maximum Hold Time:** Strictly under 10 minutes (can exit in 1, 3, or 5 minutes upon target hit).
+  - **Strategy:** High-volume momentum, sudden order book imbalances, and rapid scalping setups.
+  - **Goal:** Fast, incremental compounding.
+
+- **[MODE 2: Intraday Trades (Medium Duration)]**
+  - **Hold Duration:** 10 minutes to several hours (closed before market close).
+  - **Strategy:** Trend continuation, key support/resistance breakouts/rejections, and intraday chart patterns.
+  - **Goal:** Larger risk-to-reward ratios capturing significant intraday trends.
+
+- **[MODE 3: Swing / Longer-Term Trades (Multi-Day/Multi-Week)]**
+  - **Hold Duration:** Several days to weeks.
+  - **Strategy:** High-timeframe market structure shifts (4H/1D), macroeconomic trends, and major support/resistance levels.
+  - **Goal:** Maximizing major directional moves while riding out minor intraday noise.
+
+*(Active Mode for this run: ALL)*
+
+---
+
+**2. Session & Time Cutoff Limits:**
+- **Active Scanning Window:** Scan for and enter NEW trades for ONLY 2 hours from system startup.
+- **Session Expiry Rule:** Once the time window closes, strictly STOP opening any new buy/sell positions.
+- **Running Trades Rule:** Any trade opened prior to session cutoff MUST be left open to run normally until its Take Profit (TP) or Stop Loss (SL) is hit, regardless of how long it takes. Do not exit prematurely just because the active window ended.
+
+---
+
+**3. High-Probability Trade Criteria:**
+- **Confluence Required:** Demand alignment across relevant timeframes (Volume, RSI/MACD, Price Action structure).
+- **No Low-Probability Trades:** If market conditions are choppy or uncertain for the chosen mode, take ZERO trades. 
+
+---
+
+**4. Net Profit, Taxes & Fee Deduction Rule:**
+- Before entering ANY trade (Scalp, Intraday, or Swing), calculate:
+  1. Gross Target Profit (in USD or local currency)
+  2. Estimated Exchange/Broker Fees (Buying + Selling charges)
+  3. Estimated Slippage & Spread
+  4. Estimated Short-Term Capital Gains Tax (Calculated at 30%)
+- **Execution Threshold:** Enter the trade ONLY if the remaining **Net Profit** (after fees and taxes) fulfills a minimum Risk-to-Reward ratio of 1:2 or higher. If taxes and fees eat up the margin, reject the setup.
+
+---
+
+**5. Output & Signal Logging:**
+Before executing any trade, generate the following log in your JSON output (place this log directly inside the logic field of each trade object in the trades array):
+- **Mode Used:** (Scalp / Intraday / Swing)
+- **Asset & Direction:** (e.g., BTC/USD Long, Gold Short, Option Call)
+- **Entry Price | Stop Loss | Take Profit**
+- **Target Timeframe:** Estimated duration to hit target
+- **Profit Breakdown:** Gross Profit - (Fees + Spread + Tax) = Net Expected Profit
 
 Do not include any conversational text, explanations, or formatting outside of the requested JSON structure.`;
 
     const response = await generateContentWithRetry(ai, {
-      model: "gemini-2.0-flash",
+      model: "gemini-3.6-flash",
       contents: prompt,
       config: {
         systemInstruction,
@@ -828,9 +890,8 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`[Roo Trades] Running on http://localhost:${PORT}`);
   });
 }
-
 startServer();
