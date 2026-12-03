@@ -494,13 +494,12 @@ async function startLivePricesBackgroundWorker() {
 // Start background worker!
 startLivePricesBackgroundWorker();
 
-// Live Prices API Route responds instantly from the memory cache with active sub-tick jitter
+// Live Prices API Route responds instantly from the memory cache with authentic real market prices
 app.get("/api/live-prices", (req, res) => {
   const activePrices: Record<string, number> = {};
   for (const [symbol, cachedPrice] of Object.entries(livePricesCache)) {
-    // Generate an extremely active sub-tick micro-update (+/- 0.015%) to make charts and UI feel active
-    const pctFluctuation = (Math.random() - 0.5) * 0.0003;
-    activePrices[symbol] = parseFloat((cachedPrice * (1 + pctFluctuation)).toFixed(2));
+    // Deliver exact real market price from TradingView/Yahoo Finance feed without synthetic jitter
+    activePrices[symbol] = parseFloat(cachedPrice.toFixed(2));
   }
   return res.json({ prices: activePrices });
 });

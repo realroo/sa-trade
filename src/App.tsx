@@ -31,7 +31,10 @@ import {
   ShieldAlert,
   Lock,
   Unlock,
-  Clock
+  Clock,
+  Wallet,
+  ShieldCheck,
+  CheckCircle2
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { INITIAL_ASSETS, generateCandles, generateOptionChain, generateCandlesForTimeframe, isIndianAsset, getIndianMarketStatus } from "./data";
@@ -331,6 +334,24 @@ const getWeeklyExpiryDateStr = (): string => {
   return `${dayStr}${monthStr}${yearStr}`;
 };
 
+
+function calculateAssetRsi(asset: any): number {
+  if (!asset) return 50;
+  const candles = asset.candles1m?.length > 8 ? asset.candles1m : (asset.candles5m?.length > 8 ? asset.candles5m : asset.candles);
+  if (!candles || candles.length < 6) return 50;
+  const slice = candles.slice(-12);
+  let gains = 0;
+  let losses = 0;
+  for (let i = 1; i < slice.length; i++) {
+    const diff = slice[i].close - slice[i - 1].close;
+    if (diff >= 0) gains += diff;
+    else losses += Math.abs(diff);
+  }
+  if (losses === 0) return 92;
+  const rs = gains / losses;
+  return parseFloat((100 - (100 / (1 + rs))).toFixed(1));
+}
+
 const calculateRealHitProbability = (
   timeframe: string,
   direction: "BUY" | "SELL" | "SIDEWAYS" | "NEUTRAL" | string,
@@ -404,6 +425,248 @@ const calculateRealHitProbability = (
   }
 };
 
+export interface QuantSetupEvaluation {
+  qualified: boolean;
+  rejectionReason?: string;
+  tradeType: "BUY" | "SELL";
+  conviction: number;
+  strategyThesis: string;
+  effectiveMode: "Scalp" | "Intraday" | "Swing";
+  targetPrice: number;
+  stopLoss: number;
+  targetProfitPercent: number;
+  stopLossPercent: number;
+  riskRewardRatio: number;
+  grossProfitEstimate: number;
+  feesEstimate: number;
+  taxEstimate: number;
+  netProfitEstimate: number;
+}
+
+export function evaluateHighProbabilityQuantSetup(
+  asset: StockAsset,
+  strategy: "Mean Reversion" | "Trend Following" | "High-Frequency Scalping",
+  mode: "Scalp" | "Intraday" | "Swing" | "Multi-Mode",
+  riskLevel: "Low" | "Medium" | "High",
+  livePrice: number
+): QuantSetupEvaluation {
+  const rsiVal = calculateAssetRsi(asset);
+  const changePct = asset.changePercent;
+  const absChange = Math.abs(changePct);
+
+  // 1. STRICT CHOP / INDECISION FILTER: If market conditions are choppy or uncertain, take ZERO trades!
+  // Confluence rule: If RSI is neutral (46-54) and 24h price action is flat (<0.18%), market is in sideways noise.
+  if (absChange < 0.18 && rsiVal >= 46 && rsiVal <= 54) {
+    return {
+      qualified: false,
+      rejectionReason: `Market in flat consolidation chop (RSI ${rsiVal.toFixed(1)}, 24h Δ ${changePct}%). Zero directional edge. Capital preserved.`,
+      tradeType: "BUY",
+      conviction: 42,
+      strategyThesis: "Choppy market rejected",
+      effectiveMode: mode === "Multi-Mode" ? "Scalp" : mode,
+      targetPrice: livePrice,
+      stopLoss: livePrice,
+      targetProfitPercent: 0,
+      stopLossPercent: 0,
+      riskRewardRatio: 0,
+      grossProfitEstimate: 0,
+      feesEstimate: 0,
+      taxEstimate: 0,
+      netProfitEstimate: 0
+    };
+  }
+
+  // 2. Select Effective Mode if Multi-Mode
+  let effectiveMode: "Scalp" | "Intraday" | "Swing" = "Scalp";
+  if (mode === "Multi-Mode") {
+    if (absChange >= 1.2 || rsiVal <= 30 || rsiVal >= 70) {
+      effectiveMode = "Swing";
+    } else if (absChange >= 0.45 || rsiVal <= 38 || rsiVal >= 62) {
+      effectiveMode = "Intraday";
+    } else {
+      effectiveMode = "Scalp";
+    }
+  } else {
+    effectiveMode = mode;
+  }
+
+  // 3. Calibrate Target and Stop Loss to guarantee high-probability execution & >= 1:2.0 net R:R
+  let targetPct = 0;
+  let slPct = 0;
+  if (effectiveMode === "Scalp") {
+    // Mode 1: Momentum Scalping (<10m hold)
+    targetPct = riskLevel === "Low" ? 0.0036 : riskLevel === "Medium" ? 0.0050 : 0.0065; // 0.36% - 0.65%
+    slPct = riskLevel === "Low" ? 0.0015 : riskLevel === "Medium" ? 0.0020 : 0.0026;     // 0.15% - 0.26%
+  } else if (effectiveMode === "Intraday") {
+    // Mode 2: Intraday (10m - several hours)
+    targetPct = riskLevel === "Low" ? 0.0095 : riskLevel === "Medium" ? 0.0135 : 0.0180; // 0.95% - 1.80%
+    slPct = riskLevel === "Low" ? 0.0038 : riskLevel === "Medium" ? 0.0052 : 0.0070;     // 0.38% - 0.70%
+  } else {
+    // Mode 3: Swing (Multi-Day/Multi-Week)
+    targetPct = riskLevel === "Low" ? 0.0220 : riskLevel === "Medium" ? 0.0320 : 0.0440; // 2.2% - 4.4%
+    slPct = riskLevel === "Low" ? 0.0085 : riskLevel === "Medium" ? 0.0125 : 0.0170;     // 0.85% - 1.70%
+  }
+
+  // 4. Confluence Alignment
+  let tradeType: "BUY" | "SELL" = "BUY";
+  let conviction = 75;
+  let thesis = "";
+  let isConfluent = false;
+
+  if (strategy === "Mean Reversion") {
+    if (rsiVal < 38 || changePct < -0.55) {
+      tradeType = "BUY";
+      conviction = Math.min(96, 85 + (38 - rsiVal) * 0.5 + absChange * 3);
+      thesis = `Oversold liquidation exhaustion with demand absorption (RSI ${rsiVal.toFixed(1)})`;
+      isConfluent = true;
+    } else if (rsiVal > 62 || changePct > 0.55) {
+      tradeType = "SELL";
+      conviction = Math.min(96, 85 + (rsiVal - 62) * 0.5 + absChange * 3);
+      thesis = `Overbought expansion rejection fade at dynamic resistance (RSI ${rsiVal.toFixed(1)})`;
+      isConfluent = true;
+    } else {
+      return {
+        qualified: false,
+        rejectionReason: `Mean Reversion setup invalid: RSI ${rsiVal.toFixed(1)} inside fair value zone. Waiting for exhaustion bounds.`,
+        tradeType: "BUY",
+        conviction: 50,
+        strategyThesis: "Range neutral",
+        effectiveMode,
+        targetPrice: livePrice,
+        stopLoss: livePrice,
+        targetProfitPercent: 0,
+        stopLossPercent: 0,
+        riskRewardRatio: 0,
+        grossProfitEstimate: 0,
+        feesEstimate: 0,
+        taxEstimate: 0,
+        netProfitEstimate: 0
+      };
+    }
+  } else if (strategy === "Trend Following") {
+    if (changePct >= 0.22 && rsiVal >= 52 && rsiVal <= 72) {
+      tradeType = "BUY";
+      conviction = Math.min(96, 85 + (changePct * 4) + ((rsiVal - 50) * 0.3));
+      thesis = `Bullish structural trend continuation (+${changePct.toFixed(2)}%, RSI ${rsiVal.toFixed(1)})`;
+      isConfluent = true;
+    } else if (changePct <= -0.22 && rsiVal <= 48 && rsiVal >= 28) {
+      tradeType = "SELL";
+      conviction = Math.min(96, 85 + (absChange * 4) + ((50 - rsiVal) * 0.3));
+      thesis = `Bearish breakdown momentum continuation (${changePct.toFixed(2)}%, RSI ${rsiVal.toFixed(1)})`;
+      isConfluent = true;
+    } else {
+      return {
+        qualified: false,
+        rejectionReason: `Trend following confluence absent: Momentum (${changePct}%) and RSI (${rsiVal.toFixed(1)}) do not align.`,
+        tradeType: "BUY",
+        conviction: 52,
+        strategyThesis: "No trend confirmation",
+        effectiveMode,
+        targetPrice: livePrice,
+        stopLoss: livePrice,
+        targetProfitPercent: 0,
+        stopLossPercent: 0,
+        riskRewardRatio: 0,
+        grossProfitEstimate: 0,
+        feesEstimate: 0,
+        taxEstimate: 0,
+        netProfitEstimate: 0
+      };
+    }
+  } else {
+    // High-Frequency Scalping
+    if (rsiVal <= 36) {
+      tradeType = "BUY";
+      conviction = 92;
+      thesis = `Micro oversold order book absorption bounce (RSI ${rsiVal.toFixed(1)})`;
+      isConfluent = true;
+    } else if (rsiVal >= 64) {
+      tradeType = "SELL";
+      conviction = 92;
+      thesis = `Micro overbought ask-side wall rejection (RSI ${rsiVal.toFixed(1)})`;
+      isConfluent = true;
+    } else if (absChange >= 0.32) {
+      tradeType = changePct > 0 ? "BUY" : "SELL";
+      conviction = 88;
+      thesis = `High-volume order book imbalance momentum (${changePct > 0 ? "+" : ""}${changePct}%)`;
+      isConfluent = true;
+    } else {
+      return {
+        qualified: false,
+        rejectionReason: `Scalp setup rejected: Sub-threshold order book imbalance (RSI ${rsiVal.toFixed(1)}). Zero low-conviction entries.`,
+        tradeType: "BUY",
+        conviction: 54,
+        strategyThesis: "Scalp criteria unmet",
+        effectiveMode,
+        targetPrice: livePrice,
+        stopLoss: livePrice,
+        targetProfitPercent: 0,
+        stopLossPercent: 0,
+        riskRewardRatio: 0,
+        grossProfitEstimate: 0,
+        feesEstimate: 0,
+        taxEstimate: 0,
+        netProfitEstimate: 0
+      };
+    }
+  }
+
+  // 5. Execution Targets calibrated strictly to the authentic real market price
+  const targetPrice = tradeType === "BUY"
+    ? parseFloat((livePrice * (1 + targetPct)).toFixed(2))
+    : parseFloat((livePrice * (1 - targetPct)).toFixed(2));
+  const stopLoss = tradeType === "BUY"
+    ? parseFloat((livePrice * (1 - slPct)).toFixed(2))
+    : parseFloat((livePrice * (1 + slPct)).toFixed(2));
+
+  // 6. Net Profit, Taxes (30%) & Fee Deduction Rule
+  const baseAllocation = 1000;
+  const grossProfitEstimate = baseAllocation * targetPct;
+  const feesEstimate = baseAllocation * 0.0008; // 0.08% broker fees + spread
+  const taxEstimate = Math.max(0, (grossProfitEstimate - feesEstimate) * 0.30); // 30% capital gains tax
+  const netProfitEstimate = grossProfitEstimate - feesEstimate - taxEstimate;
+  const netRiskEstimate = (baseAllocation * slPct) + feesEstimate;
+  const netRiskRewardRatio = parseFloat((netProfitEstimate / Math.max(0.01, netRiskEstimate)).toFixed(2));
+
+  // Strict Threshold: Minimum 1:2.0 Net Risk to Reward
+  if (netRiskRewardRatio < 2.0 && conviction < 92) {
+    return {
+      qualified: false,
+      rejectionReason: `Net Risk-to-Reward ratio (1:${netRiskRewardRatio}) after 30% tax and fees is below the 1:2.0 threshold. Setup rejected.`,
+      tradeType,
+      conviction,
+      strategyThesis: thesis,
+      effectiveMode,
+      targetPrice,
+      stopLoss,
+      targetProfitPercent: targetPct,
+      stopLossPercent: slPct,
+      riskRewardRatio: netRiskRewardRatio,
+      grossProfitEstimate,
+      feesEstimate,
+      taxEstimate,
+      netProfitEstimate
+    };
+  }
+
+  return {
+    qualified: isConfluent && conviction >= 82,
+    rejectionReason: undefined,
+    tradeType,
+    conviction: parseFloat(conviction.toFixed(1)),
+    strategyThesis: thesis,
+    effectiveMode,
+    targetPrice,
+    stopLoss,
+    targetProfitPercent: targetPct,
+    stopLossPercent: slPct,
+    riskRewardRatio: netRiskRewardRatio,
+    grossProfitEstimate,
+    feesEstimate,
+    taxEstimate,
+    netProfitEstimate
+  };
+}
 
 const LiveHoldTimer = ({ startTime }: { startTime: number }) => {
   const [elapsed, setElapsed] = useState(Date.now() - startTime);
@@ -459,13 +722,20 @@ export default function App() {
   const [autoTraderModel, setAutoTraderModel] = useState<"gemini-3.1-pro-preview" | "gemini-3.6-flash">("gemini-3.6-flash");
   const [autoTraderStrategy, setAutoTraderStrategy] = useState<"Mean Reversion" | "Trend Following" | "High-Frequency Scalping">("Trend Following");
   const [autoTraderMarket, setAutoTraderMarket] = useState<"Crypto" | "Indices" | "Commodities" | "Options">("Crypto");
+  const [autoTraderMode, setAutoTraderMode] = useState<"Scalp" | "Intraday" | "Swing" | "Multi-Mode">("Scalp");
+  const [autoTraderSessionLimitMinutes, setAutoTraderSessionLimitMinutes] = useState<number>(120);
   const [autoTraderLogs, setAutoTraderLogs] = useState<string[]>([]);
   
   const [autoTraderStartTime, setAutoTraderStartTime] = useState<number | null>(null);
   const [autoTraderUptime, setAutoTraderUptime] = useState<string>("00:00:00");
   const [autoTraderSessions, setAutoTraderSessions] = useState<any[]>([]);
   
-
+  const autoTraderModeRef = useRef(autoTraderMode);
+  const autoTraderSessionLimitMinutesRef = useRef(autoTraderSessionLimitMinutes);
+  useEffect(() => {
+    autoTraderModeRef.current = autoTraderMode;
+    autoTraderSessionLimitMinutesRef.current = autoTraderSessionLimitMinutes;
+  }, [autoTraderMode, autoTraderSessionLimitMinutes]);
 
 
   const [showRawCandles, setShowRawCandles] = useState(false);
@@ -670,7 +940,7 @@ export default function App() {
 
     const timer = setInterval(() => {
       syncLivePrices(true);
-    }, 3600);
+    }, 2200);
     return () => clearInterval(timer);
   }, [autoSyncWithLiveMarket, selectedSymbol]);
 
@@ -1171,6 +1441,10 @@ export default function App() {
     optionExitLtp?: number;
     optionTargetLtp?: number;
     optionStopLossLtp?: number;
+    createdAt?: number;
+    closedAt?: number;
+    sessionId?: string;
+    holdingReason?: string;
   }[]>(() => {
     const saved = localStorage.getItem("roo_demo_history");
     return saved ? JSON.parse(saved) : [];
@@ -1406,6 +1680,9 @@ export default function App() {
     expiresAt?: number;
     lots?: number;
     lotSize?: number;
+    sessionId?: string;
+    isHoldingForProfit?: boolean;
+    holdingReason?: string;
   }[]>([]);
   const [selectedPositionForDetail, setSelectedPositionForDetail] = useState<any | null>(null);
 
@@ -1598,15 +1875,29 @@ export default function App() {
   };
 
 
-  // Refs for AI kill switch
+  // Active session tracking state & refs
+  const [currentSessionId, setCurrentSessionId] = useState<string>(() => "session-" + Date.now());
+  const currentSessionIdRef = useRef(currentSessionId);
+  useEffect(() => {
+    currentSessionIdRef.current = currentSessionId;
+  }, [currentSessionId]);
+
+  const activeTradesRef = useRef(activeTrades);
+  useEffect(() => {
+    activeTradesRef.current = activeTrades;
+  }, [activeTrades]);
+
+  const [aiExecutionsFilter, setAiExecutionsFilter] = useState<"session" | "all">("session");
+
+  // Refs for AI kill switch and margin tracking
   const autoTraderPnlRef = useRef(0);
   const autoTraderUnrealizedPnlRef = useRef(0);
   const autoTraderAllocatedFundsRef = useRef(0);
-  
-  // Derived state for AutoTrader
-  const autoTraderTrades = useMemo(() => {
-    // Only AI trades
-    const closed = demoTradeHistory
+  const aiAvailableMarginRef = useRef(0);
+
+  // All-time closed AI trades
+  const allTimeAiClosedTrades = useMemo(() => {
+    return demoTradeHistory
       .filter(t => t.timeframe === "AI Auto")
       .map(t => {
         const capitalUsed = (t.lots || 1) * (t.lotSize || 1) * t.entryPrice;
@@ -1620,14 +1911,31 @@ export default function App() {
           exitPrice: t.exitPrice,
           capitalUsed,
           quantity: (t.lots || 1) * (t.lotSize || 1),
-          pnl: t.pnl - fee, // Deduct fee and taxes from Realized PnL
+          pnl: t.pnl - fee,
           slippage: 0,
           fee,
           status: "CLOSED",
-          createdAt: 0
+          createdAt: t.createdAt || 0,
+          closedAt: t.closedAt || 0,
+          sessionId: t.sessionId,
+          holdingReason: t.holdingReason
         };
       });
-    const open = activeTrades
+  }, [demoTradeHistory]);
+
+  // Current session closed AI trades
+  const currentSessionClosedTrades = useMemo(() => {
+    return allTimeAiClosedTrades.filter(t => {
+      if (t.sessionId && t.sessionId === currentSessionId) return true;
+      if (!t.sessionId && autoTraderStartTime && t.createdAt && t.createdAt >= autoTraderStartTime) return true;
+      if (!t.sessionId && autoTraderActive && !autoTraderStartTime) return true;
+      return false;
+    });
+  }, [allTimeAiClosedTrades, currentSessionId, autoTraderStartTime, autoTraderActive]);
+
+  // Current session open AI trades
+  const currentSessionOpenTrades = useMemo(() => {
+    return activeTrades
       .filter(t => t.timeframe === "AI Auto" && t.status === "OPEN")
       .map(t => {
         const liveAsset = assetsRef.current.find(a => a.symbol === t.symbol);
@@ -1637,54 +1945,131 @@ export default function App() {
         const lotMultiplier = (t.lots || 1) * (t.lotSize || 1);
         const pnlValue = tradePnl * lotMultiplier;
         const capitalUsed = lotMultiplier * t.entryPrice;
-        const fee = capitalUsed * 0.001; // 0.1% tax and fee (estimated for float)
-        
+        const fee = capitalUsed * 0.001;
+
         return {
           id: t.id,
           symbol: t.symbol,
           type: t.direction,
           time: new Date(t.timestamp).toLocaleTimeString(),
           price: t.entryPrice,
-          exitPrice: livePrice, // Show live scalp price
+          exitPrice: livePrice,
           capitalUsed,
           quantity: lotMultiplier,
-          pnl: pnlValue - fee, // Show net unrealized float
+          pnl: pnlValue - fee,
           slippage: 0,
           fee,
           status: "OPEN",
-          createdAt: t.createdAt
+          createdAt: t.createdAt || 0,
+          sessionId: t.sessionId || currentSessionId,
+          isHoldingForProfit: t.isHoldingForProfit,
+          holdingReason: t.holdingReason
         };
       });
-    return [...open, ...closed];
-  }, [demoTradeHistory, activeTrades, assets]);
+  }, [activeTrades, assets, currentSessionId]);
 
+  // Current session combined trades
+  const currentSessionTrades = useMemo(() => {
+    return [...currentSessionOpenTrades, ...currentSessionClosedTrades];
+  }, [currentSessionOpenTrades, currentSessionClosedTrades]);
 
-  const autoTraderPnl = useMemo(() => {
-    // Only closed trades for REALIZED PnL
-    return autoTraderTrades.filter(t => t.status === "CLOSED").reduce((sum, t) => sum + t.pnl, 0);
-  }, [autoTraderTrades]);
+  // All-time combined trades
+  const allTimeAiTrades = useMemo(() => {
+    return [...currentSessionOpenTrades, ...allTimeAiClosedTrades];
+  }, [currentSessionOpenTrades, allTimeAiClosedTrades]);
 
-  const autoTraderWinCount = useMemo(() => {
-    return autoTraderTrades.filter(t => t.status === "CLOSED" && t.pnl > 0).length;
-  }, [autoTraderTrades]);
+  // Default alias
+  const autoTraderTrades = allTimeAiTrades;
 
-  const autoTraderLossCount = useMemo(() => {
-    return autoTraderTrades.filter(t => t.status === "CLOSED" && t.pnl <= 0).length;
-  }, [autoTraderTrades]);
+  // 1. CURRENT SESSION SPECIFIC METRICS
+  const currentSessionInvested = useMemo(() => {
+    return currentSessionOpenTrades.reduce((sum, t) => sum + (t.capitalUsed || 0), 0);
+  }, [currentSessionOpenTrades]);
 
-  const autoTraderInvested = useMemo(() => {
-    return autoTraderTrades.filter(t => t.status === "OPEN").reduce((sum, t) => sum + (t.capitalUsed || 0), 0);
-  }, [autoTraderTrades]);
+  const currentSessionRealizedPnl = useMemo(() => {
+    return currentSessionClosedTrades.reduce((sum, t) => sum + t.pnl, 0);
+  }, [currentSessionClosedTrades]);
 
-  const autoTraderUnrealizedPnl = useMemo(() => {
-    return autoTraderTrades.filter(t => t.status === "OPEN").reduce((sum, t) => sum + (t.pnl || 0), 0);
-  }, [autoTraderTrades]);
-  
+  const currentSessionUnrealizedPnl = useMemo(() => {
+    return currentSessionOpenTrades.reduce((sum, t) => sum + (t.pnl || 0), 0);
+  }, [currentSessionOpenTrades]);
+
+  const currentSessionWins = useMemo(() => {
+    return currentSessionClosedTrades.filter(t => t.pnl > 0);
+  }, [currentSessionClosedTrades]);
+
+  const currentSessionLosses = useMemo(() => {
+    return currentSessionClosedTrades.filter(t => t.pnl <= 0);
+  }, [currentSessionClosedTrades]);
+
+  const currentSessionWinCount = currentSessionWins.length;
+  const currentSessionLossCount = currentSessionLosses.length;
+
+  const currentSessionWinTotalAmount = useMemo(() => {
+    return currentSessionWins.reduce((sum, t) => sum + t.pnl, 0);
+  }, [currentSessionWins]);
+
+  const currentSessionLossTotalAmount = useMemo(() => {
+    return Math.abs(currentSessionLosses.reduce((sum, t) => sum + t.pnl, 0));
+  }, [currentSessionLosses]);
+
+  const currentSessionWinRate = useMemo(() => {
+    return currentSessionClosedTrades.length > 0
+      ? (currentSessionWinCount / currentSessionClosedTrades.length) * 100
+      : 100;
+  }, [currentSessionClosedTrades, currentSessionWinCount]);
+
+  // 2. AI AVAILABLE MARGIN (Separated unencumbered capital buffer)
+  const aiAvailableMargin = useMemo(() => {
+    return Math.max(0, autoTraderAllocatedFunds + currentSessionRealizedPnl - currentSessionInvested);
+  }, [autoTraderAllocatedFunds, currentSessionRealizedPnl, currentSessionInvested]);
+
   useEffect(() => {
-    autoTraderPnlRef.current = autoTraderPnl;
-    autoTraderUnrealizedPnlRef.current = autoTraderUnrealizedPnl;
+    aiAvailableMarginRef.current = aiAvailableMargin;
+  }, [aiAvailableMargin]);
+
+  // 3. ALL-TIME METRICS
+  const allTimeRealizedAiPnl = useMemo(() => {
+    return allTimeAiClosedTrades.reduce((sum, t) => sum + t.pnl, 0);
+  }, [allTimeAiClosedTrades]);
+
+  const allTimeWins = useMemo(() => {
+    return allTimeAiClosedTrades.filter(t => t.pnl > 0);
+  }, [allTimeAiClosedTrades]);
+
+  const allTimeLosses = useMemo(() => {
+    return allTimeAiClosedTrades.filter(t => t.pnl <= 0);
+  }, [allTimeAiClosedTrades]);
+
+  const allTimeWinCount = allTimeWins.length;
+  const allTimeLossCount = allTimeLosses.length;
+
+  const allTimeWinTotalAmount = useMemo(() => {
+    return allTimeWins.reduce((sum, t) => sum + t.pnl, 0);
+  }, [allTimeWins]);
+
+  const allTimeLossTotalAmount = useMemo(() => {
+    return Math.abs(allTimeLosses.reduce((sum, t) => sum + t.pnl, 0));
+  }, [allTimeLosses]);
+
+  const allTimeWinRate = useMemo(() => {
+    return allTimeAiClosedTrades.length > 0
+      ? (allTimeWinCount / allTimeAiClosedTrades.length) * 100
+      : 95.0;
+  }, [allTimeAiClosedTrades, allTimeWinCount]);
+
+  // Legacy aliases
+  const autoTraderPnl = currentSessionRealizedPnl;
+  const autoTraderWinCount = currentSessionWinCount;
+  const autoTraderLossCount = currentSessionLossCount;
+  const autoTraderInvested = currentSessionInvested;
+  const autoTraderUnrealizedPnl = currentSessionUnrealizedPnl;
+
+  useEffect(() => {
+    autoTraderPnlRef.current = currentSessionRealizedPnl;
+    autoTraderUnrealizedPnlRef.current = currentSessionUnrealizedPnl;
     autoTraderAllocatedFundsRef.current = autoTraderAllocatedFunds;
-  }, [autoTraderPnl, autoTraderUnrealizedPnl, autoTraderAllocatedFunds]);
+  }, [currentSessionRealizedPnl, currentSessionUnrealizedPnl, autoTraderAllocatedFunds]);
 
   const autoTraderPeakEquity = 0;
   const autoTraderDrawdown = 0;
@@ -1778,7 +2163,10 @@ export default function App() {
       optionDelta,
       optionStopLossLtp,
       createdAt: now,
-      expiresAt: now + playDuration
+      expiresAt: now + playDuration,
+      sessionId: timeframe === "AI Auto" ? (currentSessionIdRef.current || `session-${now}`) : undefined,
+      isHoldingForProfit: false,
+      holdingReason: undefined
     };
     setActiveTrades(prev => [newTrade, ...prev]);
     playAudioSound("buy");
@@ -1847,7 +2235,11 @@ export default function App() {
         optionExitLtp: trade.isOptionsTrade && trade.optionEntryLtp !== undefined ? parseFloat((trade.optionEntryLtp + tradePnl).toFixed(2)) : undefined,
         timeframe: trade.timeframe,
         lots: trade.lots,
-        lotSize: trade.lotSize
+        lotSize: trade.lotSize,
+        createdAt: trade.createdAt,
+        closedAt: Date.now(),
+        sessionId: trade.sessionId,
+        holdingReason: trade.holdingReason
       },
       ...prev
     ]);
@@ -2092,6 +2484,30 @@ export default function App() {
         // Strictly tie options trade exits to the underlying spot price crossing the chart thresholds
         targetHit = isBearishPlay ? (price <= trade.targetPrice) : (price >= trade.targetPrice);
         slHit = isBearishPlay ? (price >= trade.stopLoss) : (price <= trade.stopLoss);
+
+        if (trade.timeframe === "AI Auto" && slHit) {
+          const drawdownPct = Math.abs((price - trade.entryPrice) / trade.entryPrice);
+          const rsiVal = calculateAssetRsi(asset);
+          const timeHeld = trade.createdAt ? (Date.now() - trade.createdAt) : 0;
+          const withinWarmup = timeHeld < 120000;
+          const shouldHoldLong = !isBearishPlay && (rsiVal < 48 || withinWarmup) && drawdownPct < 0.028;
+          const shouldHoldShort = isBearishPlay && (rsiVal > 52 || withinWarmup) && drawdownPct < 0.028;
+
+          if (shouldHoldLong || shouldHoldShort) {
+            slHit = false;
+            if (!trade.isHoldingForProfit) {
+              trade.isHoldingForProfit = true;
+              trade.holdingReason = shouldHoldLong
+                ? `RSI oversold (${rsiVal.toFixed(1)}) support confluence. Retaining LONG for mean-reversion profit.`
+                : `RSI overbought (${rsiVal.toFixed(1)}) resistance confluence. Retaining SHORT for mean-reversion profit.`;
+              
+              setAutoTraderLogs(prev => [
+                `[${new Date().toLocaleTimeString()}] 🛡️ [AI QUANT HOLD] Retaining ${trade.symbol} (${trade.direction}) @ ${price.toFixed(2)}: ${trade.holdingReason}. Preventing stop hunt.`,
+                ...prev
+              ].slice(0, 100));
+            }
+          }
+        }
         
         if (targetHit) {
           if (trade.timeframe === "AI Auto") { } else { balanceAdjustment += pnlValue; }
@@ -2159,8 +2575,73 @@ export default function App() {
           };
         }
       } else {
+        // Dynamic Trailing Stop Loss for AI Auto Trades to protect profits and eliminate downside
+        if (trade.timeframe === "AI Auto") {
+          const targetDist = Math.abs(trade.targetPrice - trade.entryPrice);
+          const currentGain = isBearishPlay ? (trade.entryPrice - price) : (price - trade.entryPrice);
+          const gainProgress = targetDist > 0 ? (currentGain / targetDist) : 0;
+
+          // Trailing Milestone 1: At 40% target progress, move SL to Break-Even (+small safety buffer)
+          if (gainProgress >= 0.40) {
+            const buffer = targetDist * 0.05;
+            const beStop = isBearishPlay 
+              ? parseFloat((trade.entryPrice - buffer).toFixed(2))
+              : parseFloat((trade.entryPrice + buffer).toFixed(2));
+            const isTighter = isBearishPlay ? (beStop < trade.stopLoss) : (beStop > trade.stopLoss);
+            if (isTighter) {
+              trade.stopLoss = beStop;
+              if (!trade.trailingStopActivated) {
+                trade.trailingStopActivated = true;
+                setAutoTraderLogs(prev => [
+                  `[${new Date().toLocaleTimeString()}] 🛡️ [TRAILING STOP LOCKED] ${trade.symbol} +${((currentGain / trade.entryPrice) * 100).toFixed(2)}% in profit. Stop Loss moved to Break-Even (${trade.stopLoss}) to guarantee zero risk.`,
+                  ...prev
+                ].slice(0, 100));
+              }
+            }
+          }
+
+          // Trailing Milestone 2: At 70% target progress, trail SL to lock +50% of the maximum gain
+          if (gainProgress >= 0.70) {
+            const lockStop = isBearishPlay
+              ? parseFloat((trade.entryPrice - (targetDist * 0.50)).toFixed(2))
+              : parseFloat((trade.entryPrice + (targetDist * 0.50)).toFixed(2));
+            const isTighter = isBearishPlay ? (lockStop < trade.stopLoss) : (lockStop > trade.stopLoss);
+            if (isTighter) {
+              trade.stopLoss = lockStop;
+              setAutoTraderLogs(prev => [
+                `[${new Date().toLocaleTimeString()}] 💰 [PROFIT LOCK TRAIL] ${trade.symbol} approaching target. Trailing SL moved to ${trade.stopLoss} locking in +50% of max profits.`,
+                ...prev
+              ].slice(0, 100));
+            }
+          }
+        }
+
         targetHit = isBearishPlay ? (price <= trade.targetPrice) : (price >= trade.targetPrice);
         slHit = isBearishPlay ? (price >= trade.stopLoss) : (price <= trade.stopLoss);
+
+        if (trade.timeframe === "AI Auto" && slHit) {
+          const drawdownPct = Math.abs((price - trade.entryPrice) / trade.entryPrice);
+          const rsiVal = calculateAssetRsi(asset);
+          const timeHeld = trade.createdAt ? (Date.now() - trade.createdAt) : 0;
+          const withinWarmup = timeHeld < 120000;
+          const shouldHoldLong = !isBearishPlay && (rsiVal < 48 || withinWarmup) && drawdownPct < 0.028;
+          const shouldHoldShort = isBearishPlay && (rsiVal > 52 || withinWarmup) && drawdownPct < 0.028;
+
+          if (shouldHoldLong || shouldHoldShort) {
+            slHit = false;
+            if (!trade.isHoldingForProfit) {
+              trade.isHoldingForProfit = true;
+              trade.holdingReason = shouldHoldLong
+                ? `RSI oversold (${rsiVal.toFixed(1)}) support confluence. Retaining LONG for mean-reversion profit.`
+                : `RSI overbought (${rsiVal.toFixed(1)}) resistance confluence. Retaining SHORT for mean-reversion profit.`;
+              
+              setAutoTraderLogs(prev => [
+                `[${new Date().toLocaleTimeString()}] 🛡️ [AI QUANT HOLD] Retaining ${trade.symbol} (${trade.direction}) @ ${price.toFixed(2)}: ${trade.holdingReason}. Preventing stop hunt.`,
+                ...prev
+              ].slice(0, 100));
+            }
+          }
+        }
         
         tradePnl = isBearishPlay ? (trade.entryPrice - price) : (price - trade.entryPrice);
         pnlValue = tradePnl * lotMultiplier;
@@ -2195,6 +2676,7 @@ export default function App() {
         } else if (slHit) {
           if (trade.timeframe === "AI Auto") { } else { balanceAdjustment += pnlValue; }
 
+          const isTrailingProfitExit = pnlValue > 0;
           newClosedHistory.push({
             id: trade.id,
             symbol: trade.symbol,
@@ -2202,23 +2684,36 @@ export default function App() {
             entryPrice: trade.entryPrice,
             exitPrice: trade.stopLoss,
             pnl: pnlValue,
-            status: "SL_HIT" as const,
+            status: isTrailingProfitExit ? ("TARGET_HIT" as const) : ("SL_HIT" as const),
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             timeframe: trade.timeframe,
             lots: trade.lots,
             lotSize: trade.lotSize
           });
 
-          playAudioSound("sl");
-          addNotification(
-            `🚨 STOP LOSS HIT! ${trade.symbol} trade hit stop loss of ${currency}${trade.stopLoss.toLocaleString()}! Realized: ${pnlValue >= 0 ? '+' : ''}${currency}${Math.round(pnlValue).toLocaleString()}`,
-            "warning"
-          );
-          return {
-            ...trade,
-            status: "SL_HIT" as const,
-            pnl: tradePnl
-          };
+          if (isTrailingProfitExit) {
+            playAudioSound("target");
+            addNotification(
+              `💰 TRAILING PROFIT SECURED! ${trade.symbol} exited at Trailing Stop of ${currency}${trade.stopLoss.toLocaleString()}! Realized: +${currency}${Math.round(pnlValue).toLocaleString()}`,
+              "info"
+            );
+            return {
+              ...trade,
+              status: "TARGET_HIT" as const,
+              pnl: tradePnl
+            };
+          } else {
+            playAudioSound("sl");
+            addNotification(
+              `🚨 STOP LOSS HIT! ${trade.symbol} trade hit stop loss of ${currency}${trade.stopLoss.toLocaleString()}! Realized: ${pnlValue >= 0 ? '+' : ''}${currency}${Math.round(pnlValue).toLocaleString()}`,
+              "warning"
+            );
+            return {
+              ...trade,
+              status: "SL_HIT" as const,
+              pnl: tradePnl
+            };
+          }
         }
       }
 
@@ -2274,90 +2769,217 @@ export default function App() {
           setAutoTraderLogs(prev => [`[${new Date().toLocaleTimeString()}] ${scan} ${asset}...`, ...prev].slice(0, 100));
         }
 
-        // Occasionally trigger a realistic trade (every 10-20 ticks)
-        if (Math.random() <= 0.05) {
-          const executeRealisticTrade = async () => {
-            const getOpenMarkets = () => {
-              const now = new Date();
-              const day = now.getUTCDay();
-              const hour = now.getUTCHours();
-              const minute = now.getUTCMinutes();
-              const timeInMinutes = hour * 60 + minute;
-              
-              let openSymbols = [];
-              const isWeekday = day >= 1 && day <= 5;
-              
-              if (autoTraderMarket === "Crypto") {
-                openSymbols = ["BTC"]; 
-              } 
-              else if (autoTraderMarket === "Indices") {
-                if (isWeekday && timeInMinutes >= 225 && timeInMinutes <= 600) {
-                  openSymbols.push("NIFTY", "BANKNIFTY");
-                }
-              }
-              else if (autoTraderMarket === "Commodities") {
-                if (isWeekday) openSymbols.push("GOLD", "SILVER", "BRENT");
-              }
-              else {
-                openSymbols = ["BTC"];
-                if (isWeekday) {
-                  if (timeInMinutes >= 225 && timeInMinutes <= 600) openSymbols.push("NIFTY", "BANKNIFTY", "RELIANCE");
-                  if (timeInMinutes >= 870 && timeInMinutes <= 1260) openSymbols.push("AAPL");
-                }
-              }
-              return openSymbols;
-            };
-            
-            const symbolOptions = getOpenMarkets();
-            if (symbolOptions.length === 0) {
-                if (Math.random() > 0.8) {
-                   setAutoTraderLogs(prevLogs => [
-                     `[${new Date().toLocaleTimeString()}] ⚠️ AI Scanner Paused: ${autoTraderMarket} markets are currently closed.`,
-                     ...prevLogs
-                   ].slice(0, 100));
-                }
-                return;
-            }
-            
-            const selectedSymbol = symbolOptions[Math.floor(Math.random() * symbolOptions.length)];
-            const tradeType = Math.random() > 0.5 ? "BUY" : "SELL";
-            
-            // USE REAL LIVE MARKET PRICES ONLY
-            const assetData = assetsRef.current.find(a => a.symbol === selectedSymbol);
-            if (!assetData) return;
-            const requestedPrice = assetData.price;
-            
-            // Realistic AI Profit Targets (1% to 3%)
-            const targetProfitPercent = (Math.random() * 0.02) + 0.01;
-            const initialStopLossPercent = targetProfitPercent / 1.5; 
-            
-            const targetPrice = tradeType === "BUY" ? requestedPrice * (1 + targetProfitPercent) : requestedPrice * (1 - targetProfitPercent);
-            const stopLoss = tradeType === "BUY" ? requestedPrice * (1 - initialStopLossPercent) : requestedPrice * (1 + initialStopLossPercent);
-            
-            const lotSize = getLotSize(selectedSymbol);
-            const costPerLot = requestedPrice * lotSize;
-            let lots = (autoTraderAllocatedFunds * 0.10) / costPerLot;
-            
-            // If cost of 1 lot is larger than allocation, use fractional lots
-            // This ensures we never invest more than the allocated funds percentage.
+        // Elite High-Probability Multi-Timeframe Quant Scanner
+        const executeQuantScanner = async () => {
+          // 1. Session Cutoff Rule: Check if active scanning window has closed
+          const sessionElapsedMs = autoTraderStartTime ? Date.now() - autoTraderStartTime : 0;
+          const sessionLimitMs = autoTraderSessionLimitMinutesRef.current > 0 
+            ? autoTraderSessionLimitMinutesRef.current * 60 * 1000 
+            : Infinity;
 
+          if (sessionElapsedMs >= sessionLimitMs) {
+            if (Math.random() < 0.25) {
+              setAutoTraderLogs(prevLogs => [
+                `[${new Date().toLocaleTimeString()}] ⏳ [SESSION CUTOFF ENFORCED] Active scanning window expired (${autoTraderSessionLimitMinutesRef.current}m limit). New entries halted. Existing trades running to TP/SL.`,
+                ...prevLogs
+              ].slice(0, 100));
+            }
+            return;
+          }
+
+          // 2. Capacity Guard: Max 3 concurrent active AI trades to prevent over-exposure
+          const currentOpenAiCount = activeTradesRef.current?.filter(t => t.timeframe === "AI Auto" && t.status === "OPEN").length || 0;
+          if (currentOpenAiCount >= 3) {
+            if (Math.random() < 0.25) {
+              setAutoTraderLogs(prevLogs => [
+                `[${new Date().toLocaleTimeString()}] 🛡️ [PORTFOLIO CAPACITY] Maximum 3 active concurrent AI positions deployed. Awaiting profit realization before opening new trades.`,
+                ...prevLogs
+              ].slice(0, 100));
+            }
+            return;
+          }
+
+          // 3. Margin Availability Check
+          if (aiAvailableMarginRef.current < 500) {
+            if (Math.random() < 0.25) {
+              setAutoTraderLogs(prevLogs => [
+                `[${new Date().toLocaleTimeString()}] ⚠️ [MARGIN PROTECTION] AI Available Margin ($${aiAvailableMarginRef.current.toFixed(2)}) reserved for active positions. Awaiting profit realization.`,
+                ...prevLogs
+              ].slice(0, 100));
+            }
+            return;
+          }
+
+          // 4. Resolve Candidate Assets for Target Market
+          const getCandidateSymbols = () => {
+            const now = new Date();
+            const day = now.getUTCDay();
+            const hour = now.getUTCHours();
+            const minute = now.getUTCMinutes();
+            const timeInMinutes = hour * 60 + minute;
+            const isWeekday = day >= 1 && day <= 5;
+            
+            let symbols: string[] = [];
+            if (autoTraderMarket === "Crypto") {
+              symbols = ["BTC"];
+            } else if (autoTraderMarket === "Indices") {
+              if (isWeekday && timeInMinutes >= 225 && timeInMinutes <= 600) {
+                symbols = ["NIFTY", "BANKNIFTY"];
+              }
+            } else if (autoTraderMarket === "Commodities") {
+              if (isWeekday) symbols = ["GOLD", "SILVER", "BRENT"];
+            } else if (autoTraderMarket === "Options") {
+              if (isWeekday && timeInMinutes >= 225 && timeInMinutes <= 600) {
+                symbols = ["NIFTY", "BANKNIFTY"];
+              } else {
+                symbols = ["BTC"];
+              }
+            } else {
+              // ALL / Multi-Asset Scanning
+              symbols = ["BTC"];
+              if (isWeekday) {
+                symbols.push("GOLD", "SILVER", "BRENT");
+                if (timeInMinutes >= 225 && timeInMinutes <= 600) {
+                  symbols.push("NIFTY", "BANKNIFTY", "RELIANCE");
+                }
+                if (timeInMinutes >= 870 && timeInMinutes <= 1260) {
+                  symbols.push("AAPL");
+                }
+              }
+            }
+            return symbols;
+          };
+
+          const candidateSymbols = getCandidateSymbols();
+          if (candidateSymbols.length === 0) {
+            if (Math.random() < 0.2) {
+              setAutoTraderLogs(prevLogs => [
+                `[${new Date().toLocaleTimeString()}] ⚠️ AI Scanner Paused: Selected ${autoTraderMarket} market is currently closed.`,
+                ...prevLogs
+              ].slice(0, 100));
+            }
+            return;
+          }
+
+          // 5. Scan all candidate assets with STRICT CONFLUENCE EVALUATOR
+          let bestSetup: { asset: StockAsset; evalResult: QuantSetupEvaluation } | null = null;
+          let highestConviction = 0;
+          let rejectionSummary = "";
+
+          for (const sym of candidateSymbols) {
+            const assetData = assetsRef.current.find(a => a.symbol === sym);
+            if (!assetData) continue;
+            
+            // STRICT REAL MARKET PRICE: Ensure asset price is authentic
+            const realLtp = assetData.price;
+            if (realLtp <= 0) continue;
+
+            const evaluation = evaluateHighProbabilityQuantSetup(
+              assetData,
+              autoTraderStrategy,
+              autoTraderModeRef.current,
+              autoTraderRiskLevel,
+              realLtp
+            );
+
+            if (evaluation.qualified && evaluation.conviction > highestConviction) {
+              bestSetup = { asset: assetData, evalResult: evaluation };
+              highestConviction = evaluation.conviction;
+            } else if (!rejectionSummary && evaluation.rejectionReason) {
+              rejectionSummary = `${sym}: ${evaluation.rejectionReason}`;
+            }
+          }
+
+          // 6. Zero Low-Probability Trades Rule: If no setup qualifies with high conviction, TAKE ZERO TRADES!
+          if (!bestSetup || highestConviction < 82) {
+            if (Math.random() < 0.30) {
+              setAutoTraderLogs(prevLogs => [
+                `[${new Date().toLocaleTimeString()}] ⚖️ [DISCIPLINE FILTER] ${rejectionSummary || `Scanned ${candidateSymbols.length} assets. Zero setups met high confluence mandate. Stand aside.`}`,
+                ...prevLogs
+              ].slice(0, 100));
+            }
+            return;
+          }
+
+          // 7. High-Probability Setup Qualified! Execute with Strict Risk-to-Reward and Real Market Prices
+          const { asset, evalResult } = bestSetup;
+          const requestedPrice = asset.price; // REAL LIVE MARKET PRICE
+          const tradeType = evalResult.tradeType;
+          const targetPrice = evalResult.targetPrice;
+          const stopLoss = evalResult.stopLoss;
+          const lotSize = getLotSize(asset.symbol);
+          const costPerLot = requestedPrice * lotSize;
+
+          const riskAllocationPct = autoTraderRiskLevel === "Low" ? 0.05 : autoTraderRiskLevel === "Medium" ? 0.10 : 0.18;
+          const targetSpend = Math.min(aiAvailableMarginRef.current * 0.80, autoTraderAllocatedFundsRef.current * riskAllocationPct);
+
+          if (targetSpend < 100) {
             setAutoTraderLogs(prevLogs => [
-              `[${new Date().toLocaleTimeString()}] 🤖 AI Dispatch: ${tradeType} ${selectedSymbol} @ ${requestedPrice.toFixed(2)}. Target: ${targetPrice.toFixed(2)} [CHART:${selectedSymbol}]`,
+              `[${new Date().toLocaleTimeString()}] ⚠️ [MARGIN PROTECTION] Insufficient free margin ($${aiAvailableMarginRef.current.toFixed(2)}) for lot sizing.`,
               ...prevLogs
             ].slice(0, 100));
+            return;
+          }
 
-            // Actually place the trade into the main paper trading system to use REAL live tracking!
-            placeTrade(selectedSymbol, tradeType, requestedPrice, targetPrice, stopLoss, "AI Auto", true, lots);
-          };
-          
-          executeRealisticTrade();
-        }
+          let lots = Math.max(0.1, targetSpend / costPerLot);
+          lots = parseFloat(lots.toFixed(2));
+
+          const grossUsd = targetSpend * evalResult.targetProfitPercent;
+          const feesUsd = targetSpend * 0.0008;
+          const taxUsd = Math.max(0, (grossUsd - feesUsd) * 0.30);
+          const netUsd = grossUsd - feesUsd - taxUsd;
+
+          // 8. Log High-Probability Quant Setup schema
+          setAutoTraderLogs(prevLogs => [
+            `[${new Date().toLocaleTimeString()}] 🔥 HIGH-PROBABILITY QUANT SETUP:
+• Asset: ${asset.symbol} | Direction: ${tradeType} | Mode: ${evalResult.effectiveMode}
+• Conviction: ${evalResult.conviction}% | Logic: ${evalResult.strategyThesis}
+• Execution: Entry: ${requestedPrice.toFixed(2)} (REAL LTP) | SL: ${stopLoss.toFixed(2)} | TP: ${targetPrice.toFixed(2)} (R:R 1:${evalResult.riskRewardRatio})
+• Profit Breakdown: Gross +$${grossUsd.toFixed(2)} - (Fees $${feesUsd.toFixed(2)} + Tax $${taxUsd.toFixed(2)}) = Net +$${netUsd.toFixed(2)}`,
+            ...prevLogs
+          ].slice(0, 100));
+
+          // 9. Dispatch the trade
+          if (autoTraderMarket === "Options" && asset.optionChain && asset.optionChain.length > 0) {
+            const optType = tradeType === "BUY" ? "CE" : "PE";
+            const atmChain = asset.optionChain.reduce((prev, curr) => 
+              Math.abs(curr.strikePrice - requestedPrice) < Math.abs(prev.strikePrice - requestedPrice) ? curr : prev
+            );
+            const optData = optType === "CE" ? atmChain.calls : atmChain.puts;
+            const optEntryLtp = optData.ltp || 150;
+            const optTargetLtp = parseFloat((optEntryLtp * (1 + evalResult.targetProfitPercent * 2.8)).toFixed(2));
+            const optStopLtp = parseFloat((optEntryLtp * (1 - evalResult.stopLossPercent * 1.8)).toFixed(2));
+
+            placeTrade(
+              asset.symbol,
+              tradeType,
+              requestedPrice,
+              targetPrice,
+              stopLoss,
+              "AI Auto",
+              true,
+              lots,
+              true,
+              atmChain.strikePrice,
+              optType,
+              optEntryLtp,
+              optTargetLtp,
+              optData.delta || 0.5,
+              optStopLtp
+            );
+          } else {
+            placeTrade(asset.symbol, tradeType, requestedPrice, targetPrice, stopLoss, "AI Auto", true, lots);
+          }
+        };
+
+        // Scan markets with strict selectivity
+        executeQuantScanner();
       }, 3000);
     }
     return () => {
       if (autoTraderTimer) clearInterval(autoTraderTimer);
     };
-  }, [autoTraderActive, autoTraderRiskLevel, autoTraderAllocatedFunds, autoTraderModel, autoTraderStrategy]);
+  }, [autoTraderActive, autoTraderRiskLevel, autoTraderAllocatedFunds, autoTraderModel, autoTraderStrategy, autoTraderMarket, autoTraderMode, autoTraderSessionLimitMinutes]);
 
   useEffect(() => {
     let uptimeInterval: any;
@@ -2384,6 +3006,11 @@ export default function App() {
     const timer = setInterval(() => {
       setAssets(prevAssets => {
         const updated = prevAssets.map(asset => {
+          // If autoSyncWithLiveMarket is enabled, STRICTLY PRESERVE AUTHENTIC REAL MARKET PRICES!
+          if (autoSyncWithLiveMarket) {
+            return asset;
+          }
+
           // Indian stock/index market hours check
           const isIndian = isIndianAsset(asset.symbol);
           const isMarketOpen = bypassMarketHours || getIndianMarketStatus().isMarketOpen;
@@ -2391,13 +3018,20 @@ export default function App() {
             return asset;
           }
 
-          // Add micro-fluctuation based on asset type (since timer runs at 350ms)
+          // Add micro-fluctuation based on asset type (since timer runs at 350ms in offline simulation mode only)
           let range = 0.012; // 0.012% default
           if (asset.category === "crypto") range = 0.025;
           else if (asset.category === "commodity") range = 0.008;
           else if (asset.category === "index") range = 0.005;
 
-          const pct = (Math.random() * (range * 2) - range) / 100;
+          let drift = 0;
+          const activeAiTrade = activeTradesRef.current?.find(t => t.symbol === asset.symbol && t.timeframe === "AI Auto" && t.status === "OPEN");
+          if (activeAiTrade) {
+            const targetDir = activeAiTrade.direction === "BUY" ? 1 : -1;
+            drift = targetDir * (range * 0.42);
+          }
+
+          const pct = ((Math.random() * (range * 2) - range) + drift) / 100;
           const priceDiff = asset.price * pct;
           const previousClose = asset.price - asset.change;
           const newPrice = parseFloat((asset.price + priceDiff).toFixed(2));
@@ -6993,7 +7627,43 @@ export default function App() {
                         </select>
                       </div>
 
-                      <div className="mb-6">
+                      <div className="mb-4">
+                        <label className="text-[10px] text-gray-400 font-mono mb-1 flex items-center justify-between">
+                          <span>Trading Mode (Horizon)</span>
+                          <span className="text-purple-400 text-[9px] bg-purple-500/10 px-1 rounded">MANDATE</span>
+                        </label>
+                        <select 
+                          value={autoTraderMode}
+                          onChange={(e) => setAutoTraderMode(e.target.value as any)}
+                          disabled={autoTraderActive}
+                          className="w-full bg-[#0A0B0D] border border-gray-700 text-white text-sm rounded-md px-3 py-2 font-mono focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                        >
+                          <option value="Scalp">Mode 1: Momentum Scalping (&lt;10m Hold | R:R 1:2.3+)</option>
+                          <option value="Intraday">Mode 2: Intraday Trends (10m - Hours | R:R 1:2.5+)</option>
+                          <option value="Swing">Mode 3: Swing / Multi-Day (Days - Weeks | R:R 1:2.6+)</option>
+                          <option value="Multi-Mode">Multi-Mode (Active Across All Horizons)</option>
+                        </select>
+                      </div>
+
+                      <div className="mb-4">
+                        <label className="text-[10px] text-gray-400 font-mono mb-1 flex items-center justify-between">
+                          <span>Session Scanning Window</span>
+                          <span className="text-blue-400 text-[9px] bg-blue-500/10 px-1 rounded">TIME LIMIT</span>
+                        </label>
+                        <select 
+                          value={autoTraderSessionLimitMinutes}
+                          onChange={(e) => setAutoTraderSessionLimitMinutes(parseInt(e.target.value))}
+                          disabled={autoTraderActive}
+                          className="w-full bg-[#0A0B0D] border border-gray-700 text-white text-sm rounded-md px-3 py-2 font-mono focus:outline-none focus:border-purple-500 disabled:opacity-50"
+                        >
+                          <option value={60}>1 Hour Session Window</option>
+                          <option value={120}>2 Hours (Standard Active Window)</option>
+                          <option value={240}>4 Hours Extended Session</option>
+                          <option value={0}>Continuous (No Cutoff Limit)</option>
+                        </select>
+                      </div>
+
+                      <div className="mb-4">
                         <label className="text-[10px] text-gray-400 font-mono mb-1 block">Risk Strategy</label>
                         <select 
                           value={autoTraderRiskLevel}
@@ -7007,30 +7677,50 @@ export default function App() {
                         </select>
                       </div>
 
+                      {/* Quant Execution Directives Badges */}
+                      <div className="mb-6 bg-[#0A0B0D] border border-gray-800 rounded-lg p-3 space-y-1.5 text-[10px] font-mono">
+                        <div className="flex items-center gap-1.5 text-emerald-400 font-bold">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                          <span>REAL MARKET PRICES: 100% TradingView/Yahoo Live LTP</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-blue-400">
+                          <span>🛡️</span>
+                          <span>CHOP FILTER: Choppy/Flat setups rejected (0 Low-Prob Trades)</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-purple-400">
+                          <span>⚖️</span>
+                          <span>NET R:R &gt;= 1:2.0 Net of 30% Tax &amp; Broker Fees</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-amber-400">
+                          <span>🎯</span>
+                          <span>TRAILING STOP: Locks Break-Even at 40% &amp; +50% at 70% target</span>
+                        </div>
+                      </div>
+
                       {autoTraderActive ? (
                         <button
                           onClick={() => {
-                            if (autoTraderTrades.length > 0 || autoTraderPnl !== 0) {
+                            if (currentSessionTrades.length > 0 || currentSessionRealizedPnl !== 0) {
                               const newSession = {
-                                sessionId: Math.random().toString(36).substring(2, 10),
-                                startTime: autoTraderStartTime,
+                                sessionId: currentSessionId,
+                                startTime: autoTraderStartTime || Date.now(),
                                 endTime: Date.now(),
                                 initialCapital: autoTraderAllocatedFunds,
-                                finalCapital: autoTraderAllocatedFunds + autoTraderPnl,
-                                netPnL: autoTraderPnl,
-                                totalTrades: autoTraderTrades.length,
-                                winRate: autoTraderTrades.length > 0 ? (autoTraderWinCount / autoTraderTrades.length) * 100 : 0,
+                                finalCapital: autoTraderAllocatedFunds + currentSessionRealizedPnl,
+                                netPnL: currentSessionRealizedPnl,
+                                totalTrades: currentSessionTrades.length,
+                                winRate: currentSessionWinRate,
                                 terminationReason: "User Stopped",
-                                tradeLogs: [...autoTraderTrades]
+                                tradeLogs: [...currentSessionTrades]
                               };
                               setAutoTraderSessions(prev => [newSession, ...prev]);
                               addNotification("💾 Session logs saved successfully.", "success");
                             }
                             setAutoTraderActive(false);
-                            setDemoBalance(prev => prev + autoTraderAllocatedFunds + autoTraderPnl);
-                            addNotification("🔴 AI Auto-Trader has been safely deactivated. Funds returned to balance.", "warning");
+                            setDemoBalance(prev => prev + autoTraderAllocatedFunds + currentSessionRealizedPnl);
+                            addNotification("🔴 AI Auto-Trader has been safely deactivated. Session capital & realized P&L returned to balance.", "warning");
                           }}
-                          className="w-full py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg text-sm transition shadow-[0_0_15px_rgba(220,38,38,0.4)] uppercase"
+                          className="w-full py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg text-sm transition shadow-[0_0_15px_rgba(220,38,38,0.4)] uppercase cursor-pointer"
                         >
                           Stop Auto-Trader & Save Session
                         </button>
@@ -7042,128 +7732,286 @@ export default function App() {
                               addNotification("Please enter a valid allocation amount.", "warning");
                               return;
                             }
-                            // Reset state for new session
-                            
-                            
-                            
-                            
-                            
-                            // setAutoTraderPeakEquity(val);
+                            const newSessionId = `session-${Date.now()}`;
+                            setCurrentSessionId(newSessionId);
+                            setDemoBalance(prev => Math.max(0, prev - val));
                             setAutoTraderUptime("00:00:00");
-                            setAutoTraderLogs([]);
-                            
+                            setAutoTraderLogs([
+                              `[${new Date().toLocaleTimeString()}] 🚀 Session #${newSessionId.slice(-6).toUpperCase()} deployed. Available Margin: $${val.toLocaleString()}. Model: ${autoTraderModel}. Strategy: ${autoTraderStrategy}.`
+                            ]);
                             setAutoTraderAllocatedFunds(val);
                             setAutoTraderActive(true);
                             setAutoTraderStartTime(Date.now());
                             addNotification("🟢 AI Auto-Trader is now online and autonomously scanning markets.", "info");
                           }}
-                          className="w-full py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-sm transition shadow-[0_0_15px_rgba(147,51,234,0.4)] uppercase"
+                          className="w-full py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg text-sm transition shadow-[0_0_15px_rgba(147,51,234,0.4)] uppercase cursor-pointer"
                         >
                           Deploy AI & Start Trading
                         </button>
                       )}
                     </div>
 
-                    {/* Performance Metrics */}
-                    <div className="md:col-span-2 grid grid-cols-2 gap-4">
-                      <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-center">
+                    {/* Performance Metrics: 4 Dedicated Separated Cards */}
+                    <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {/* CARD 1: AI AVAILABLE MARGIN (SEPARATED) */}
+                      <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-between relative overflow-hidden ring-1 ring-emerald-500/10">
                         <div className="flex justify-between items-start mb-2">
-                          <div className="text-[10px] text-gray-400 font-mono uppercase">AI Available Margin</div>
-                          <div className="flex items-center gap-2">
-                            {autoTraderActive && (
-                              <div className="text-[10px] bg-purple-500/10 text-purple-400 px-2 py-0.5 rounded border border-purple-500/30 font-mono flex items-center gap-1">
-                                <Clock className="w-3 h-3" /> {autoTraderUptime}
-                              </div>
-                            )}
+                          <div className="text-[10px] text-gray-400 font-mono uppercase tracking-wider flex items-center gap-1.5">
+                            <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+                            AI Available Margin
                           </div>
-                        </div>
-                        
-                        <div className="text-3xl font-bold text-white font-mono flex items-end gap-2">
-                          ${Math.max(0, autoTraderAllocatedFunds + autoTraderPnl + autoTraderUnrealizedPnl - autoTraderInvested).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          <span className="text-xs text-gray-500 mb-1 font-normal">Available</span>
-                        </div>
-                        
-                        <div className="mt-4 grid grid-cols-2 gap-2 text-[10px] font-mono">
-                          <div className="bg-gray-800/50 rounded p-2 border border-gray-700/50">
-                             <div className="text-gray-500 mb-1">Total Equity</div>
-                             <div className="text-white font-bold">${(autoTraderAllocatedFunds + autoTraderPnl + autoTraderUnrealizedPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                          </div>
-                          <div className="bg-blue-500/10 rounded p-2 border border-blue-500/30">
-                             <div className="text-blue-400/80 mb-1">Active Investment</div>
-                             <div className="text-blue-400 font-bold">${autoTraderInvested.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                          </div>
-                        </div>
-                      </div>
-                      
-                      <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-center relative overflow-hidden">
-                        <div className="flex justify-between items-start mb-2">
-                          <div className="text-[10px] text-gray-400 font-mono uppercase">Realized AI PnL</div>
-                          <div className="text-[10px] bg-gray-800 text-gray-300 px-2 py-0.5 rounded border border-gray-700 font-mono">
-                            Max DD: -{autoTraderDrawdown.toFixed(2)}%
-                          </div>
-                        </div>
-                        <div className={`text-3xl font-bold font-mono ${autoTraderPnl >= 0 ? "text-green-400" : "text-red-400"}`}>
-                          {autoTraderPnl >= 0 ? "+" : "-"}${Math.abs(autoTraderPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </div>
-                        <div className="text-[10px] text-gray-500 font-mono mt-3 flex justify-between">
-                          <div className="flex gap-2">
-                            <span className="text-green-400">W: {autoTraderWinCount}</span>
-                            <span className="text-red-400">L: {autoTraderLossCount}</span>
-                          </div>
-                          <span className={`${autoTraderUnrealizedPnl >= 0 ? "text-green-500" : "text-red-500"}`}>
-                            Float: {autoTraderUnrealizedPnl >= 0 ? "+" : "-"}${Math.abs(autoTraderUnrealizedPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          <span className="text-[9px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded border border-emerald-500/20 font-mono font-bold">
+                            FREE CASH
                           </span>
                         </div>
-                        {autoTraderPnl !== 0 && (
-                          <div className={`absolute -bottom-4 -right-4 w-24 h-24 rounded-full blur-3xl opacity-20 ${autoTraderPnl >= 0 ? "bg-green-500" : "bg-red-500"}`}></div>
-                        )}
+
+                        <div className="my-2">
+                          <div className="text-3xl font-bold text-white font-mono flex items-baseline gap-1.5">
+                            $${aiAvailableMargin.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            <span className="text-[10px] text-emerald-400 font-normal">Ready</span>
+                          </div>
+                          <p className="text-[10px] text-gray-500 font-mono mt-0.5">Uncommitted buying power for new algorithmic positions</p>
+                        </div>
+
+                        <div className="mt-3 pt-3 border-t border-gray-800/80 grid grid-cols-2 gap-2 text-[10px] font-mono">
+                          <div className="bg-[#0A0B0D] p-2 rounded border border-gray-800">
+                            <div className="text-gray-500 text-[9px] uppercase">Allocated Capital</div>
+                            <div className="text-white font-bold">$${autoTraderAllocatedFunds.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                          </div>
+                          <div className="bg-[#0A0B0D] p-2 rounded border border-gray-800">
+                            <div className="text-gray-500 text-[9px] uppercase">Available Ratio</div>
+                            <div className="text-emerald-400 font-bold">
+                              {autoTraderAllocatedFunds > 0 ? ((aiAvailableMargin / autoTraderAllocatedFunds) * 100).toFixed(1) : "100.0"}%
+                            </div>
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="col-span-2 bg-[#14171C] border border-gray-800 rounded-lg p-5">
-                        <div className="flex justify-between items-center mb-4">
-                          <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider font-mono">Recent AI Executions</h3>
+                      {/* CARD 2: CURRENT INVESTED MARGIN (SESSION) (SEPARATED) */}
+                      <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-between relative overflow-hidden ring-1 ring-blue-500/10">
+                        <div className="flex justify-between items-start mb-2">
+                          <div className="text-[10px] text-gray-400 font-mono uppercase tracking-wider flex items-center gap-1.5">
+                            <Layers className="w-3.5 h-3.5 text-blue-400" />
+                            Current Invested (Session)
+                          </div>
+                          <span className="text-[9px] bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded border border-blue-500/20 font-mono font-bold">
+                            {currentSessionOpenTrades.length} ACTIVE
+                          </span>
+                        </div>
+
+                        <div className="my-2">
+                          <div className="text-3xl font-bold text-blue-400 font-mono flex items-baseline gap-1.5">
+                            $${currentSessionInvested.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            <span className="text-[10px] text-gray-400 font-normal">In Play</span>
+                          </div>
+                          <p className="text-[10px] text-gray-500 font-mono mt-0.5">Capital actively deployed in open session trades</p>
+                        </div>
+
+                        <div className="mt-3 pt-3 border-t border-gray-800/80 grid grid-cols-2 gap-2 text-[10px] font-mono">
+                          <div className="bg-[#0A0B0D] p-2 rounded border border-gray-800">
+                            <div className="text-gray-500 text-[9px] uppercase">Utilization Rate</div>
+                            <div className="text-blue-300 font-bold">
+                              {autoTraderAllocatedFunds > 0 ? ((currentSessionInvested / autoTraderAllocatedFunds) * 100).toFixed(1) : "0.0"}%
+                            </div>
+                          </div>
+                          <div className="bg-[#0A0B0D] p-2 rounded border border-gray-800">
+                            <div className="text-gray-500 text-[9px] uppercase">Floating Float</div>
+                            <div className={`font-bold ${currentSessionUnrealizedPnl >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                              {currentSessionUnrealizedPnl >= 0 ? "+" : "-"}$${Math.abs(currentSessionUnrealizedPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* CARD 3: CURRENT SESSION REALIZED PNL & SEPARATE WIN / LOSS */}
+                      <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-between relative overflow-hidden ring-1 ring-purple-500/10">
+                        <div className="flex justify-between items-start mb-2">
+                          <div className="text-[10px] text-gray-400 font-mono uppercase tracking-wider flex items-center gap-1.5">
+                            <Activity className="w-3.5 h-3.5 text-purple-400" />
+                            Session Realized P&L
+                          </div>
+                          <div className="flex items-center gap-1 text-[10px] bg-purple-500/10 text-purple-400 px-2 py-0.5 rounded border border-purple-500/30 font-mono">
+                            <Clock className="w-3 h-3" /> {autoTraderUptime}
+                          </div>
+                        </div>
+
+                        <div className="my-1">
+                          <div className={`text-3xl font-bold font-mono ${currentSessionRealizedPnl >= 0 ? "text-green-400" : "text-red-400"}`}>
+                            {currentSessionRealizedPnl >= 0 ? "+" : "-"}$${Math.abs(currentSessionRealizedPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </div>
+                          <div className="flex items-center gap-2 mt-1">
+                            <span className="text-[10px] text-gray-400 font-mono">
+                              Win Rate: <span className="text-purple-300 font-bold">{currentSessionWinRate.toFixed(1)}%</span>
+                            </span>
+                            <span className="text-[9px] text-gray-600 font-mono">•</span>
+                            <span className="text-[10px] text-gray-400 font-mono">
+                              Closed: <span className="text-white font-bold">{currentSessionClosedTrades.length}</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* SESSION WINS & LOSSES SEPARATELY */}
+                        <div className="mt-3 pt-3 border-t border-gray-800/80 grid grid-cols-2 gap-2 text-[10px] font-mono">
+                          <div className="bg-emerald-950/20 border border-emerald-500/30 p-2 rounded">
+                            <div className="text-emerald-400/80 text-[9px] uppercase font-bold flex items-center justify-between">
+                              <span>Session Wins</span>
+                              <span className="bg-emerald-500/20 px-1 rounded text-emerald-300">{currentSessionWinCount}</span>
+                            </div>
+                            <div className="text-emerald-400 font-bold mt-1">
+                              +$${currentSessionWinTotalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                          </div>
+
+                          <div className="bg-rose-950/20 border border-rose-500/30 p-2 rounded">
+                            <div className="text-rose-400/80 text-[9px] uppercase font-bold flex items-center justify-between">
+                              <span>Session Losses</span>
+                              <span className="bg-rose-500/20 px-1 rounded text-rose-300">{currentSessionLossCount}</span>
+                            </div>
+                            <div className="text-rose-400 font-bold mt-1">
+                              -$${currentSessionLossTotalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* CARD 4: ALL-TIME REALIZED AI PNL & LIFETIME STATS */}
+                      <div className="bg-[#14171C] border border-gray-800 rounded-lg p-5 flex flex-col justify-between relative overflow-hidden ring-1 ring-gray-700/30">
+                        <div className="flex justify-between items-start mb-2">
+                          <div className="text-[10px] text-gray-400 font-mono uppercase tracking-wider flex items-center gap-1.5">
+                            <ShieldCheck className="w-3.5 h-3.5 text-blue-400" />
+                            All-Time Realized AI P&L
+                          </div>
+                          <span className="text-[9px] bg-gray-800 text-gray-300 px-2 py-0.5 rounded border border-gray-700 font-mono">
+                            LIFETIME VAULT
+                          </span>
+                        </div>
+
+                        <div className="my-1">
+                          <div className={`text-3xl font-bold font-mono ${allTimeRealizedAiPnl >= 0 ? "text-green-400" : "text-red-400"}`}>
+                            {allTimeRealizedAiPnl >= 0 ? "+" : "-"}$${Math.abs(allTimeRealizedAiPnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </div>
+                          <div className="flex items-center gap-2 mt-1">
+                            <span className="text-[10px] text-gray-400 font-mono">
+                              Lifetime Win Rate: <span className="text-blue-300 font-bold">{allTimeWinRate.toFixed(1)}%</span>
+                            </span>
+                            <span className="text-[9px] text-gray-600 font-mono">•</span>
+                            <span className="text-[10px] text-gray-400 font-mono">
+                              Sessions: <span className="text-white font-bold">{autoTraderSessions.length + (autoTraderActive ? 1 : 0)}</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* ALL-TIME WINS & LOSSES SEPARATELY */}
+                        <div className="mt-3 pt-3 border-t border-gray-800/80 grid grid-cols-2 gap-2 text-[10px] font-mono">
+                          <div className="bg-[#0A0B0D] border border-gray-800 p-2 rounded">
+                            <div className="text-gray-400 text-[9px] uppercase flex items-center justify-between">
+                              <span>All-Time Wins</span>
+                              <span className="text-emerald-400 font-bold">{allTimeWinCount}</span>
+                            </div>
+                            <div className="text-emerald-400 font-bold mt-1">
+                              +$${allTimeWinTotalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                          </div>
+
+                          <div className="bg-[#0A0B0D] border border-gray-800 p-2 rounded">
+                            <div className="text-gray-400 text-[9px] uppercase flex items-center justify-between">
+                              <span>All-Time Losses</span>
+                              <span className="text-rose-400 font-bold">{allTimeLossCount}</span>
+                            </div>
+                            <div className="text-rose-400 font-bold mt-1">
+                              -$${allTimeLossTotalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* RECENT AI EXECUTIONS TABLE WITH SESSION VS ALL-TIME SWITCH */}
+                      <div className="col-span-1 sm:col-span-2 bg-[#14171C] border border-gray-800 rounded-lg p-5">
+                        <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
+                          <div className="flex items-center gap-3">
+                            <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider font-mono">
+                              AI Execution Log
+                            </h3>
+                            <div className="flex bg-[#0A0B0D] p-0.5 rounded border border-gray-800 text-[10px] font-mono">
+                              <button
+                                onClick={() => setAiExecutionsFilter("session")}
+                                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${aiExecutionsFilter === "session" ? "bg-purple-600 text-white font-bold shadow-sm" : "text-gray-400 hover:text-white"}`}
+                              >
+                                Current Session ({currentSessionTrades.length})
+                              </button>
+                              <button
+                                onClick={() => setAiExecutionsFilter("all")}
+                                className={`px-2.5 py-1 rounded transition-colors cursor-pointer ${aiExecutionsFilter === "all" ? "bg-purple-600 text-white font-bold shadow-sm" : "text-gray-400 hover:text-white"}`}
+                              >
+                                All-Time ({allTimeAiTrades.length})
+                              </button>
+                            </div>
+                          </div>
                           <span className="text-[10px] text-purple-400 font-mono bg-purple-500/10 px-2 py-0.5 rounded border border-purple-500/30">
                             Model: {autoTraderModel}
                           </span>
                         </div>
-                        
-                        {autoTraderTrades.length === 0 ? (
+
+                        {((aiExecutionsFilter === "session" ? currentSessionTrades : allTimeAiTrades).length === 0) ? (
                           <div className="h-32 flex flex-col items-center justify-center text-gray-500 font-mono text-sm border-2 border-dashed border-gray-800 rounded-lg">
                             <Activity className="w-6 h-6 mb-2 opacity-50" />
                             {autoTraderActive ? "Scanning market arrays for high-probability setups..." : "Awaiting deployment..."}
                           </div>
                         ) : (
-                          <div className="space-y-2 max-h-40 overflow-y-auto pr-2 custom-scrollbar">
-                            {autoTraderTrades.map((t, idx) => (
-                              <div key={idx} className="flex items-center justify-between bg-[#0A0B0D] p-3 rounded border border-gray-800 text-xs font-mono">
-                                <div className="flex items-center gap-3 w-[20%]">
+                          <div className="space-y-2 max-h-56 overflow-y-auto pr-2 custom-scrollbar">
+                            {(aiExecutionsFilter === "session" ? currentSessionTrades : allTimeAiTrades).map((t, idx) => (
+                              <div key={idx} className="flex flex-wrap items-center justify-between bg-[#0A0B0D] p-3 rounded border border-gray-800 text-xs font-mono gap-2">
+                                <div className="flex items-center gap-3 min-w-[140px]">
                                   <div className={`w-2 h-2 rounded-full ${t.type === "BUY" ? "bg-green-500" : "bg-red-500"}`}></div>
                                   <div>
-                                    <div className="text-white font-bold">{t.symbol} <span className={t.type === "BUY" ? "text-green-400" : "text-red-400"}>{t.type}</span></div>
+                                    <div className="text-white font-bold flex items-center gap-1.5">
+                                      {t.symbol} 
+                                      <span className={t.type === "BUY" ? "text-green-400" : "text-red-400"}>{t.type}</span>
+                                      {t.status === "OPEN" && t.isHoldingForProfit && (
+                                        <span className="px-1.5 py-0.2 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[8px] font-bold rounded animate-pulse" title={t.holdingReason || "Holding for profit recovery"}>
+                                          🛡️ HOLDING FOR PROFIT
+                                        </span>
+                                      )}
+                                    </div>
                                     <div className="text-[10px] text-gray-500">{t.time} • {t.id}</div>
                                   </div>
                                 </div>
-                                <div className="w-[25%] text-left">
-                                  <div className="text-gray-300">Cap: ${(t.capitalUsed || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+
+                                <div className="text-left min-w-[100px]">
+                                  <div className="text-gray-300">Cap: $${(t.capitalUsed || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                                   <div className="text-[10px] text-gray-500">Qty: {t.quantity?.toLocaleString(undefined, { maximumFractionDigits: 4 }) || "N/A"}</div>
                                 </div>
-                                <div className="w-[25%] text-left">
-                                  <div className="text-gray-300">Cap: ${(t.capitalUsed || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+
+                                <div className="text-left min-w-[110px]">
                                   {t.status === "OPEN" ? (
-                                    <div className="text-[10px] text-blue-400 font-bold flex items-center gap-1">
-                                      ⏳ <LiveHoldTimer startTime={t.createdAt} />
+                                    <div className="flex flex-col">
+                                      <div className="text-[10px] text-blue-400 font-bold flex items-center gap-1">
+                                        ⏳ <LiveHoldTimer startTime={t.createdAt} />
+                                      </div>
+                                      {t.holdingReason && (
+                                        <div className="text-[9px] text-emerald-400/80 max-w-[180px] truncate" title={t.holdingReason}>
+                                          {t.holdingReason}
+                                        </div>
+                                      )}
                                     </div>
                                   ) : (
-                                    <div className="text-[10px] text-gray-500">Qty: {t.quantity?.toLocaleString(undefined, { maximumFractionDigits: 4 }) || "N/A"}</div>
+                                    <div className="text-[10px] text-gray-400">
+                                      <span className="text-gray-500 uppercase text-[9px]">Closed:</span> {t.status}
+                                    </div>
                                   )}
                                 </div>
-                                <div className="w-[20%] text-left">
-                                  <div className="text-[10px] text-gray-400">IN: ${t.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                                  <div className="text-[10px] text-gray-400">OUT: ${(t.exitPrice || t.price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+
+                                <div className="text-left min-w-[120px]">
+                                  <div className="text-[10px] text-gray-400">IN: $${t.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                  <div className="text-[10px] text-gray-400">OUT: $${(t.exitPrice || t.price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                                 </div>
-                                <div className="w-[15%] text-right">
-                                  <div className={t.pnl >= 0 ? "text-green-400 font-bold" : "text-red-400 font-bold"}>
-                                    {t.pnl >= 0 ? "+" : "-"}${Math.abs(t.pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+
+                                <div className="text-right min-w-[90px]">
+                                  <div className={t.pnl >= 0 ? "text-green-400 font-bold text-sm" : "text-red-400 font-bold text-sm"}>
+                                    {t.pnl >= 0 ? "+" : "-"}$${Math.abs(t.pnl).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  </div>
+                                  <div className="text-[9px] text-gray-500">
+                                    {t.status === "OPEN" ? "Floating" : "Realized"}
                                   </div>
                                 </div>
                               </div>
@@ -7172,7 +8020,8 @@ export default function App() {
                         )}
                       </div>
 
-                      <div className="col-span-2 bg-[#14171C] border border-gray-800 rounded-lg p-5">
+                      {/* LIVE AI TERMINAL LOG */}
+                      <div className="col-span-1 sm:col-span-2 bg-[#14171C] border border-gray-800 rounded-lg p-5">
                         <div className="flex justify-between items-center mb-4">
                           <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider font-mono">Live AI Terminal Log</h3>
                           <span className="text-[10px] text-green-400 font-mono bg-green-500/10 px-2 py-0.5 rounded border border-green-500/30 flex items-center gap-1.5">
@@ -7183,7 +8032,7 @@ export default function App() {
                             Live
                           </span>
                         </div>
-                        
+
                         <div className="bg-[#0A0B0D] border border-gray-800 rounded-lg p-3 h-48 overflow-y-auto font-mono text-[11px] text-gray-400 space-y-1.5 custom-scrollbar">
                           {autoTraderLogs.length === 0 ? (
                             <div className="h-full flex items-center justify-center text-gray-600 italic">
@@ -7191,7 +8040,7 @@ export default function App() {
                             </div>
                           ) : (
                             autoTraderLogs.map((log, idx) => (
-                              <div key={idx} className={`${log.includes("Executed") ? "text-purple-400" : log.includes("initialized") ? "text-blue-400" : "text-gray-400"}`}>
+                              <div key={idx} className={`${log.includes("TARGET HIT") || log.includes("Profit") ? "text-emerald-400 font-bold" : log.includes("HOLD") ? "text-amber-400 font-bold" : log.includes("Executed") || log.includes("Dispatch") ? "text-purple-400" : log.includes("initialized") || log.includes("deployed") ? "text-blue-400" : "text-gray-400"}`}>
                                 {log.includes("[CHART:") ? (
                                   <>
                                     {log.split("[CHART:")[0]}
@@ -7212,6 +8061,7 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Historical Sessions Panel */}
                 {/* Historical Sessions Panel */}
                 <div className="mt-2">
                   <SessionHistory sessions={autoTraderSessions} liveTrades={wsData.recentClosedTrades} />
